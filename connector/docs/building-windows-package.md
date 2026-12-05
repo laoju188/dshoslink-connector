@@ -1,5 +1,7 @@
 # 构建 Windows 连接器
 
+本页从仓库源码构建 Windows 连接器 0.2.21，对应公开标签 [v0.2.21](https://github.com/laoju188/dshoslink-connector/tree/v0.2.21)。0.3.0 的 Windows 正式安装包通过 [npm](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.0) 分发。安装用户请查看 [Windows 安装说明](windows-installation.md)。
+
 在 `connector` 目录使用 Node.js 24 与 pnpm 11.7.0。
 
 ```powershell

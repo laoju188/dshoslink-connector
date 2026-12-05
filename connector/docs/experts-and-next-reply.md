@@ -1,6 +1,8 @@
 # 应用密码学顾问与推荐下一句
 
-使用这两项功能需要鸿蒙 **DSHOS Link 1.2.0**、Windows 插件 **0.3.0** 和官方 DSH 桌面 **0.2.2-rc.5**。已配对的用户更新后可以继续使用原电脑和会话。手机版请以华为应用市场实际提供的版本为准。
+在手机和电脑之间使用这两项功能，需要鸿蒙 **DSHOS Link 1.2.0**、[npm Windows 插件 **0.3.0**](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.0) 和官方 DSH 桌面 **0.2.2-rc.5**。已配对的用户更新后可以继续使用原电脑和会话。手机版请以华为应用市场实际提供的版本为准。
+
+本仓库的源码构建对应公开标签 [v0.2.21](https://github.com/laoju188/dshoslink-connector/tree/v0.2.21)。
 
 ## 分别打开或关闭
 

@@ -8,6 +8,8 @@ Windows 连接器适配官方 DSH 桌面 **0.2.2-rc.5**。鸿蒙 App 需要 API 
 
 *DeepSeek Harness (DSH) Windows plugin and native HarmonyOS companion app.*
 
+本页介绍 [npm 正式安装包 0.3.0](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.0) 的用法。此仓库的 Windows 连接器源码和构建对应公开标签 [v0.2.21](https://github.com/laoju188/dshoslink-connector/tree/v0.2.21)。
+
 [下载鸿蒙 App](https://dshoslink.cn/open) · [快速开始](#快速开始) · [升级已有安装](#升级已有安装) · [让 AI 帮你安装](#让-ai-小助手帮你安装) · [最近更新](#最近更新) · [版本与兼容性](#版本与兼容性) · [常见问题](#常见问题)
 
 > **已升级到 DSH 0.2.2-rc.5？** 旧连接器可能无法正常加载。保存工作并完全退出 DSH 后，运行 `npx --yes @dshos-link/connector@latest upgrade`，会一并更新连接器和余额组件；原配对、会话和设置保留。[安装与升级说明](connector/docs/windows-installation.md)
@@ -43,7 +45,7 @@ AI 助手需要能够读取网页并操作本机；遇到权限确认或需要�
 | 电脑 | Windows 10 / 11 |
 | 桌面宿主 | 已初始化的官方 DeepSeek Harness 桌面版（当前适配 **0.2.2-rc.5**） |
 | Node.js | **22.19 及以上的 22.x**，或 **24 及以上** |
-| 鸿蒙手机 | **API 26 及以上**；当前正式版为 1.1.2 |
+| 鸿蒙手机 | **API 26 及以上**；请以华为应用市场可用版本为准 |
 | 网络 | 免费版同一局域网直连；跨网使用 Pro 的加密中继；首次配对需电脑取得受支持的局域网地址 |
 
 ### 1. 安装鸿蒙 App
@@ -76,7 +78,7 @@ npx --yes @dshos-link/connector@latest install
 | :---: | :---: |
 | ![鸿蒙 App 的新会话页面显示局域网已连接，可选择 Windows DSH 工作区、模式和模型](assets/screenshots/harmonyos-dsh-new-session.png) | ![鸿蒙桌面上的胖肥鱼卡片正在庆祝，卡面显示任务已完成、有新回复和查看会话](assets/screenshots/harmonyos-pangfeiyu-task-complete.png) |
 
-*左：鸿蒙 App 新会话实拍。右：手机版 1.1.1 真机截帧（历史素材，界面细节以当前 1.1.2 为准）。*
+*左为鸿蒙 App 新会话实拍。右为手机版 1.1.1 真机截帧，界面细节以已安装版本为准。*
 
 ![Windows DeepSeek Harness 中的 DSHOS Link 配对管理面板，显示已配对及暂停手机访问入口](assets/screenshots/windows-deepseek-harness-paired.png)
 
@@ -107,7 +109,7 @@ npx --yes @dshos-link/connector@latest install
 | 官方 DSH 桌面 | 适配 **0.2.2-rc.5**（官方预发行版）；兼容范围见[桌面兼容说明](connector/docs/dsh-desktop-compatibility.md) |
 | Windows 连接器 **0.3.0** | 适配 DSH 0.2.2-rc.5，配套余额组件和升级助手 **0.1.7**。实际安装版本以 npm 正式分发为准。 |
 | 鸿蒙 App **1.2.0** | 提供专业助手与推荐入口，需连接配套电脑插件。安装及更新以华为应用市场实际可用版本为准。 |
-| 鸿蒙 App **1.1.2** | 已通过华为审核的最新正式版，也是本次插件兼容基线；需要 **API 26 或更高版本**。市场实际可下载版本以应用市场页面为准。 |
+| 鸿蒙 App **1.1.2** | 本次 0.3.0 的旧手机兼容验证基线。可沿用原配对收发普通消息、查看历史和查询余额。 |
 | 鸿蒙 App **1.1.1** | 上一正式版，历史兼容与升级起点。 |
 
 [连接器变更日志](CHANGELOG.md) · [npm 连接器](https://www.npmjs.com/package/@dshos-link/connector) · [DSH 桌面端兼容说明](connector/docs/dsh-desktop-compatibility.md)
@@ -198,7 +200,7 @@ npx --yes @dshos-link/connector@latest install
 
 ### 鸿蒙手机需要什么系统版本？
 
-需要 **API 26 或更高版本**。当前正式版是 **1.1.2**；旧版本已有的合法配对、会话和设置继续保留，建议使用应用市场最新版。
+需要 **API 26 或更高版本**。在手机使用专业助手和推荐下一句需 1.2.0，安装及更新请以华为应用市场为准。已有配对的用户更新后可继续使用原会话。
 
 ### 为什么配对码输入框点了没反应？
 
@@ -226,7 +228,7 @@ npx --yes @dshos-link/connector@latest install
 
 ## 开源与贡献
 
-本仓库提供 **Windows 连接器**的源码、构建脚本和测试；鸿蒙 App 与服务端不在本仓库内。连接器自有源码采用 MIT 许可，第三方组件沿用各自许可；npm 安装包附有对应版本的《DSHOS Link Connector Use License》。
+本仓库提供 **Windows 连接器 0.2.21** 的源码、构建脚本和测试。连接器自有源码采用 MIT 许可，第三方组件沿用各自许可；npm 安装包附有对应版本的《DSHOS Link Connector Use License》。如需安装 0.3.0，请使用 npm 的 [Windows 安装步骤](connector/docs/windows-installation.md)。
 
 欢迎在 Issues 分享实际遇到的配对、升级和会话使用问题，也欢迎提交 PR。
 
