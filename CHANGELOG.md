@@ -2,6 +2,15 @@
 
 本页按插件版本倒序记录。手机当前正式版见 [首页兼容表](README.md#版本与兼容性)，历史条目不作为当前手机版兼容基线。
 
+## 0.3.1 · 自定义专家与多轮推荐
+
+2026-12-07 · [npm 安装包](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.1) · [操作图解](connector/docs/experts-and-next-reply.md)
+
+- 可以让桌面 AI 调整内置专家，或在当前电脑的专家配置里创建新角色。重新打开鸿蒙 1.2.0 的「专家」目录就能搜索和使用。
+- 「推荐下一句」参考当前对话前面的问答，支持多行草稿。电脑按 Tab、手机点「使用推荐」后可编辑，发送由你决定。
+- 推荐可能不显示，也可能需要改写。未显示时可继续输入自己的消息。长建议可在电脑端查看。
+- 此次更新 Windows 插件，适配官方 DSH 0.2.2-rc.5。公开源码仍对应 v0.2.21。
+
 ## 0.3.0 · 新增应用密码学顾问
 
 本节对应 [npm 0.3.0 安装包](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.0)。本仓库的源码构建对应 [v0.2.21](https://github.com/laoju188/dshoslink-connector/tree/v0.2.21)。
