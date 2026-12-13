@@ -766,6 +766,7 @@ function responseBody(sessionId: string, requestedAfterSeq: number | null,
 export function createSessionStreamRequestHandler(
   authorizer: SessionListAuthorizer,
   source?: SessionStreamSource,
+  shortRecommendationWait?: (sessionId: string) => boolean,
 ) {
   return async (request: PairingV1HttpRequest): Promise<PairingV1HttpResponse> => {
     const barePath = request.path.split(/[?#]/, 1)[0]!
@@ -788,7 +789,7 @@ export function createSessionStreamRequestHandler(
         parsed.afterSeq,
         parsed.partialSeq,
         request.signal,
-        SESSION_STREAM_WAIT_MS,
+        shortRecommendationWait?.(parsed.sessionId) ? 4_000 : SESSION_STREAM_WAIT_MS,
         parsed.protocolVersion,
         () => authorizer.authorize(request.authorization, request.connectionGeneration),
       )

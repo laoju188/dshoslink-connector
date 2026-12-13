@@ -11,6 +11,7 @@ import type { PairingV1HttpRequest, PairingV1HttpResponse } from './pairing-back
 import type { PairingIdentityProtector } from './pairing-identity-store.js'
 import { createWindowsRelayConnectorCredentialDataProtector } from './windows-dpapi.js'
 import { relayResponseClock } from './relay-response-clock.js'
+import { RELAY_AUTO_GRANT_HEADER, relayAutoGrant } from './relay-auto-grant.js'
 
 export const RELAY_CONNECTOR_CREDENTIAL_PATH = '/connection/v1/relay-connector-credential'
 export const RELAY_CONNECTOR_CREDENTIAL_FILE_NAME = `relay-connector-credential${SERVICE_ENDPOINTS.credentialSuffix}-v1.json`
@@ -46,6 +47,8 @@ export type RelayConnectorTicketResult =
     readonly ticket: string
     readonly expiresAtEpochMs: number
     readonly remainingMs?: () => number
+    readonly autoGrantRemainingMs?: () => number
+    readonly autoGrantSignal?: AbortSignal
   }
   | { readonly status: number; readonly retryAfterMs?: number }
 
@@ -230,6 +233,7 @@ export class RelayConnectorCredentialStore {
   private readonly path: string
   private readonly identityId: Buffer
   private revision = 0
+  private watch?: { generation: string; binding: PairingAuthorizationBinding; controller: AbortController }
   private mutation = Promise.resolve()
   private recoveryGeneration = 0
   private accessBinding = ''
@@ -321,7 +325,10 @@ export class RelayConnectorCredentialStore {
             || protectedCredential.byteLength > MAX_PROTECTED_CREDENTIAL_BYTES) storageFailure()
           if (!authorized()) return 'unauthorized'
           const result = await this.publish(protectedCredential, authorized)
-          if (result === 'stored') this.recoveryGeneration += 1
+          if (result === 'stored') {
+            this.recoveryGeneration += 1
+            this.watch?.controller.abort()
+          }
           return result
         } finally {
           plaintext.fill(0)
@@ -336,6 +343,7 @@ export class RelayConnectorCredentialStore {
   revoke(): void {
     this.revision += 1
     this.recoveryGeneration += 1
+    this.watch?.controller.abort()
     try {
       rmSync(this.path)
     } catch (error) {
@@ -359,10 +367,16 @@ export class RelayConnectorCredentialStore {
       try {
         signal?.throwIfAborted()
         const timeout = (this.options.timeoutSignal ?? AbortSignal.timeout)(TICKET_REQUEST_TIMEOUT_MS)
-        const requestStarted = (this.options.monotonic ?? (() => performance.now()))()
+        const monotonic = this.options.monotonic ?? (() => performance.now())
+        const wall = this.options.now ?? Date.now
+        const requestStarted = monotonic()
+        const wallStarted = wall()
+        const watch = this.watch && !this.watch.controller.signal.aborted && sameBinding(binding, this.watch.binding)
+          ? this.watch : undefined
         const response = await (this.options.fetch ?? fetch)(RELAY_CONNECTOR_TICKET_URL, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${credential.toString('base64url')}` },
+          headers: { Authorization: `Bearer ${credential.toString('base64url')}`,
+            ...(watch ? { 'X-Dshos-Relay-Watch': watch.generation } : {}) },
           cache: 'no-store',
           redirect: 'error',
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -395,8 +409,13 @@ export class RelayConnectorCredentialStore {
           const nowEpochMs = serviceNow!()
           if (!Number.isSafeInteger(nowEpochMs) || nowEpochMs < 0) ticketFailure()
           const ticket = parseTicketResponse(body, nowEpochMs)
-          return response.headers.has('date') && ticket.status === 200 && 'expiresAtEpochMs' in ticket
-            ? { ...ticket, remainingMs: () => ticket.expiresAtEpochMs - serviceNow!() } : ticket
+          if (ticket.status !== 200 || !('expiresAtEpochMs' in ticket)) return ticket
+          const grant = !response.redirected && relayAutoGrant(response.headers.get(RELAY_AUTO_GRANT_HEADER),
+            requestStarted, wallStarted, monotonic, wall)
+          return { ...ticket, ...(response.headers.has('date') ? { remainingMs: () => ticket.expiresAtEpochMs - serviceNow!() } : {}),
+            ...(grant ? { autoGrantRemainingMs: grant } : {}),
+            ...(grant && watch && response.headers.get('X-Dshos-Relay-Watch') === watch.generation
+              ? { autoGrantSignal: watch.controller.signal } : {}) }
         } finally {
           body.fill(0)
         }
@@ -429,6 +448,17 @@ export class RelayConnectorCredentialStore {
           } } : {}),
         }, { now: this.options.now, monotonic: this.options.monotonic })
         if (!this.isCurrent(revision, binding) || handlers.signal.aborted) { session.dispose(); return undefined }
+        this.watch?.controller.abort()
+        if (session.generation) {
+          const watch = this.watch = { generation: session.generation, binding, controller: new AbortController() }
+          const end = () => {
+            if (this.watch === watch) this.watch = undefined
+            handlers.signal.removeEventListener('abort', end)
+            watch.controller.abort()
+          }
+          handlers.signal.addEventListener('abort', end, { once: true })
+          void session.closed.then(end, end)
+        }
         return session
       } catch(error) { if(this.isCurrent(revision,binding))access.observe(error as Object);throw error }
       finally { credential.fill(0) }

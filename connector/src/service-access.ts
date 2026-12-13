@@ -74,6 +74,7 @@ export class ServiceAccessGate {
   private readonly now: () => number;
   private readonly random: () => number;
   constructor(now: () => number = Date.now, random: () => number = Math.random) { this.now=now; this.random=random; }
+  get authorizationRevision(): number { return this.epoch; }
   needsCheck(): boolean { return this.suspected || this.value !== null && this.value.mode !== 'normal'; }
   checkDelay(): number { return Math.max(1000,Math.ceil(Math.max(this.lastCheck+10000,this.nextCheck)-this.now())); }
   blocked(scope: string = 'relay'): boolean {

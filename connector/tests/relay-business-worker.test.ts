@@ -98,6 +98,36 @@ function worker(session: FakeRelaySession, binding: () => PairingAuthorizationBi
   })
 }
 
+test('withdrawal or expiry of a watched grant closes just its live business transport', { timeout: 5000 }, async () => {
+  for (const kind of ['withdraw', 'expire', 'during-open'] as const) {
+    const control = new AbortController()
+    const session = new FakeRelaySession([encodeRelayBusinessRequest({
+      requestId: 'A'.repeat(22), method: 'GET', path: SESSION_LIST_PATH, body: new Uint8Array(),
+    })])
+    const worker = new RelayBusinessWorker({
+      standbyMode: 'legacy', currentBinding: () => BINDING, pollMs: 60_000,
+      credentialStore: { async claimTicket() {
+        return { status: 200, expiresAtEpochMs: Date.now() + 60_000, routeId: 'A'.repeat(22),
+          ticket: 'synthetic', autoGrantRemainingMs: () => kind === 'expire' ? 150 : 60_000,
+          autoGrantSignal: control.signal }
+      } },
+      rootKeyStore: { async withRootKey() { throw Error('unused') } },
+      async openSession(options) {
+        await options.credentialStore.claimTicket()
+        if (kind === 'during-open') control.abort()
+        return session
+      },
+    })
+    worker.start()
+    try {
+      if (kind !== 'during-open') await session.sentOne
+      if (kind === 'withdraw') control.abort()
+      await session.closed
+      assert.equal(session.sent.length, kind === 'during-open' ? 0 : 1)
+    } finally { await worker.stop() }
+  }
+})
+
 test('routes the fixed session surface through one encrypted relay route', async () => {
   let authenticated=0,business=0
   const session = new FakeRelaySession([encodeRelayBusinessRequest({

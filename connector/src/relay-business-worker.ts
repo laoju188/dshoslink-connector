@@ -2,9 +2,9 @@ import { observeConnection, type ConnectionObserver } from './connection-observa
 import { relayRemainingMs } from './relay-response-clock.js'
 import { ServiceAccessFailure, ServiceAccessHint } from './service-access.js'
 import { RelayNotificationStandby, type RelayNotificationProvider, type RelayPendingNotification } from './relay-notification-client.js'
-import type { PairingAuthorizationBinding } from './pairing-auth.js'
+import type { AutoReviewPairingAuthority, PairingAuthorizationBinding } from './pairing-auth.js'
 import { SERVICE_ENDPOINTS } from './service-environment.js'
-import type { PairingV1HttpResponse } from './pairing-backend.js'
+import { pairingResponseCanDeliver, type PairingV1HttpResponse } from './pairing-backend.js'
 import {
   decodeRelayBusinessRequest,
   encodeRelayBusinessResponse,
@@ -42,6 +42,7 @@ export interface RelayBusinessWorkerOptions extends SessionRequestRouterDependen
   readonly standbyMode?: 'legacy'
   readonly rootKeyStore: RelayConnectorWebSocketClaimOptions['rootKeyStore']
   readonly currentBinding: () => PairingAuthorizationBinding | undefined
+  readonly captureActivePairingAuthority?: (binding: PairingAuthorizationBinding) => AutoReviewPairingAuthority | undefined
   readonly pollMs?: number
   readonly now?: () => number
   readonly openSession?: (
@@ -100,6 +101,7 @@ export class RelayBusinessWorker implements RelayBusinessWorkerController {
   ) => Promise<RelayConnectorWebSocketSession>
   private stopped = true
   private epoch = 0
+  private autoAuthorityEpoch = 0
   private failures = 0
   private retryAt = 0
   private retryBinding: PairingAuthorizationBinding | undefined
@@ -273,6 +275,8 @@ export class RelayBusinessWorker implements RelayBusinessWorkerController {
       opening.signal.throwIfAborted()
     }
     let authenticated:(()=>void)|undefined
+    let autoGrantRemainingMs: (() => number) | undefined
+    let autoGrantSignal: AbortSignal | undefined
     try{authenticated=this.options.observeAuthentication?.(binding.pairingId)}catch{ /* Diagnostics are optional. */ }
     try {
       session = await this.openSession({
@@ -293,6 +297,8 @@ export class RelayBusinessWorker implements RelayBusinessWorkerController {
               if (ticket.routeId === this.lastClaimedRoute) throw new RelayConnectorTicketError(409)
               this.lastClaimedRoute = ticket.routeId
               claimedRoute = ticket.routeId
+              autoGrantRemainingMs = ticket.autoGrantRemainingMs
+              autoGrantSignal = ticket.autoGrantSignal
               // The claim response is authoritative for the hint that woke it.
               // Preserve a different hint that arrived while this claim was running.
               if (this.pending === wakingHint && wakingHint?.routeId !== ticket.routeId) this.pending = undefined
@@ -323,12 +329,16 @@ export class RelayBusinessWorker implements RelayBusinessWorkerController {
         await session.dispose()
         return true
       }
-      await this.serve(session, binding)
+      await this.serve(session, binding, autoGrantRemainingMs, autoGrantSignal)
       observeConnection(this.options.observeConnection, 'relay_session', 'closed', claimedRoute)
     } catch (error) {
       if (!owned()) {
         await session?.dispose()
         return hadSession
+      }
+      if (error instanceof ServiceAccessFailure || error instanceof ServiceAccessHint ||
+          (error instanceof RelayConnectorTicketError && (error.status === 401 || error.status === 403))) {
+        this.autoAuthorityEpoch++
       }
       if(!this.stopped&&epoch===this.epoch&&(error instanceof ServiceAccessFailure||error instanceof ServiceAccessHint)){
         this.options.credentialStore.serviceAccess?.()?.observe(error)
@@ -366,25 +376,76 @@ export class RelayBusinessWorker implements RelayBusinessWorkerController {
   private async serve(
     session: RelayConnectorWebSocketSession,
     binding: PairingAuthorizationBinding,
+    autoGrantRemainingMs?: () => number,
+    autoGrantSignal?: AbortSignal,
   ): Promise<void> {
     const requestAbort = new AbortController()
+    const workerEpoch = this.epoch
+    const authorityEpoch = this.autoAuthorityEpoch
+    let credentialRevision: number | undefined
+    let access: ReturnType<NonNullable<RelayNotificationProvider['serviceAccess']>>
+    let accessRevision: number | undefined
+    let grantEnded = false
+    if (autoGrantRemainingMs) {
+      try {
+        credentialRevision = this.options.credentialStore.recoveryRevision
+        access = this.options.credentialStore.serviceAccess?.()
+        accessRevision = access?.authorizationRevision
+      } catch { grantEnded = true }
+    }
+    const grantCurrent = () => {
+      if (grantEnded || !autoGrantRemainingMs || !autoGrantSignal || autoGrantSignal.aborted) return false
+      try {
+        if (!this.stopped && workerEpoch === this.epoch && authorityEpoch === this.autoAuthorityEpoch &&
+            credentialRevision === this.options.credentialStore.recoveryRevision &&
+            access === this.options.credentialStore.serviceAccess?.() && accessRevision === access?.authorizationRevision &&
+            !access?.blocked() && autoGrantRemainingMs() > 0) return true
+      } catch { /* Missing authorization is unavailable. */ }
+      grantEnded = true
+      return false
+    }
     void session.closed.then(
       () => requestAbort.abort(),
       () => requestAbort.abort(),
     )
-    const authorizer = {
-      authorize: (authorization: unknown, connectionGeneration: unknown): boolean => (
+    const authorize = (authorization: unknown, connectionGeneration: unknown): boolean => (
         !this.stopped && !requestAbort.signal.aborted
         && authorization === RELAY_BUSINESS_AUTHORIZATION
         && connectionGeneration === RELAY_BUSINESS_GENERATION
         && sameBinding(binding, this.options.currentBinding())
-      ),
+    )
+    const authorizer = {
+      authorize,
+      authorizePairing: (authorization: unknown, connectionGeneration: unknown) =>
+        this.activeSession === session && authorize(authorization, connectionGeneration) ? binding : undefined,
+      captureAutoReviewAuthority: (authorization: unknown, connectionGeneration: unknown) => {
+        if (this.activeSession !== session || !authorize(authorization, connectionGeneration) ||
+            !autoGrantSignal || !grantCurrent()) return
+        const authority = this.options.captureActivePairingAuthority?.(binding)
+        if (!authority?.current()) return
+        // The control channel outlives ordinary business reconnects. Never
+        // transfer an accepted choice to a later control generation.
+        return { signal: AbortSignal.any([authority.signal, autoGrantSignal]),
+          current: () => authority.current() && grantCurrent() }
+      },
     }
-    const router = new SessionRequestRouter(authorizer, this.options)
+    const router = new SessionRequestRouter(authorizer, this.options, 'relay')
+    let expiry: ReturnType<typeof setTimeout> | undefined
+    const withdraw = () => {
+      grantEnded = true
+      requestAbort.abort()
+      void session.dispose()
+    }
     try {
-      while (!this.stopped && sameBinding(binding, this.options.currentBinding())) {
+      if (autoGrantSignal && autoGrantRemainingMs) {
+        if (!grantCurrent()) return
+        autoGrantSignal.addEventListener('abort', withdraw, { once: true })
+        expiry = setTimeout(withdraw, autoGrantRemainingMs())
+        expiry.unref()
+      }
+      while (!requestAbort.signal.aborted && !this.stopped && sameBinding(binding, this.options.currentBinding())) {
         const frame = await session.receive(RELAY_BUSINESS_IDLE_TIMEOUT_MS)
-        if (frame.kind !== 'data') return
+        if (frame.kind !== 'data' || requestAbort.signal.aborted) return
         const request = decodeRelayBusinessRequest(frame.plaintext)
         const probe=request.method==='POST' && request.path==='/dshos/v1/session-state' && Buffer.from(request.body).toString('utf8')==='{"type":"diagnostic_report_request","protocolVersion":1}'
         const observe=(stage:string,result:string)=>{if(probe&&!this.stopped&&!requestAbort.signal.aborted&&sameBinding(binding,this.options.currentBinding())){try{this.options.observeAuthenticationTrace?.(request.requestId,stage,result)}catch{}}}
@@ -392,13 +453,17 @@ export class RelayBusinessWorker implements RelayBusinessWorkerController {
         let response = await router.handle(relayBusinessHttpRequest(request, requestAbort.signal))
         if (requestAbort.signal.aborted) return
         response = relayFileStartResponse(request.path, response)
+        if (!pairingResponseCanDeliver(response)) response = { status: 401, body: '' }
         for (const part of encodeRelayBusinessResponse(request.requestId, response)) {
-          if (this.stopped || !sameBinding(binding, this.options.currentBinding())) return
+          if (requestAbort.signal.aborted || this.stopped || !sameBinding(binding, this.options.currentBinding())) return
+          if (!pairingResponseCanDeliver(response)) return
           await session.send(part)
         }
         observe('probe_written',response.status===200?'ok':'rejected')
       }
     } finally {
+      clearTimeout(expiry)
+      autoGrantSignal?.removeEventListener('abort', withdraw)
       requestAbort.abort()
       await router.dispose()
       await session.dispose()

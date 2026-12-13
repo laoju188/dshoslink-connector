@@ -1,5 +1,5 @@
 import { connectorUpdateState } from './connector-update-state.js'
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { CloudPairingPanel,type CloudPairingRemoteClient } from './cloud-pairing.js'
 import { ServiceAccessPanel, type ServiceAccessRemoteClient } from './service-access.js'
 import { cloudPairingClient,type CloudPairingGatewayClient } from './cloud-pairing-bridge.js'
@@ -8,6 +8,15 @@ import { ConnectorUpdateNotice, type ConnectorUpdateRemoteClient } from './conne
 import { PairingDiagnosticsSetting, type PairingDiagnosticsRemoteClient } from './pairing-diagnostics.js'
 import { PairingSupportPanel, type PairingSupportRemoteClient } from './pairing-support.js'
 import TYPERT_REMOTE from '../remote.js'
+import { ArtifactLayoutSlot, ArtifactReplyCards, createArtifactCardSource, type ArtifactCardSlotProps,
+  type DesktopArtifactClient } from './artifact-card.js'
+import { artifactEditingEnabled } from '../artifact-release-policy.js'
+import type { RemoteResult } from './remote-result.js'
+import { AutoReviewSetting, FeaturePreference, RecommendationSetting, type RecommendationSettingsClient } from './recommendation-setting.js'
+import { RecommendationDock, type RecommendationDockProps } from './recommendation-dock.js'
+import { RoleCatalogControl, type DesktopTaskClient, type RoleCatalogControlProps } from './role-catalog-control.js'
+import { roleClipboardText, roleSource, type RoleComposer } from './role-draft.js'
+import { ComposerSendBridge, type NativeRoleSession } from './role-native-send.js'
 import { CONNECTOR_VERSION, LATEST_SUPPORTED_DSH_VERSION } from '../connector-metadata.js'
 import {
   formatDiagnosticSummary,
@@ -68,10 +77,6 @@ type ComputerConfirmationResult =
   | { readonly accepted: true }
   | { readonly accepted: false; readonly attemptsRemaining: 0 | 1 | 2 }
 
-type RemoteResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: unknown }
-
 interface PairingRemoteNamespace {
   snapshot(): Promise<RemoteResult<PairingOverlaySnapshot | null>>
   connectorStatus(): Promise<RemoteResult<PairingConnectorStatusSnapshot | null>>
@@ -108,6 +113,7 @@ export interface WorkspacesClient {
 }
 
 interface ClientContext {
+  get(name: string): unknown
   inject(
     names: readonly string[],
     callback: (ctx: ClientContext) => void | (() => Promise<void>),
@@ -121,6 +127,11 @@ interface ClientContext {
     readonly dshosPairingDiagnostics: PairingDiagnosticsRemoteClient
     readonly dshosSupport: PairingSupportRemoteClient
     readonly dshosServiceAccess: ServiceAccessRemoteClient
+    readonly dshosArtifacts: DesktopArtifactClient
+    readonly dshosRecommendation: RecommendationSettingsClient
+    readonly dshosAutoReview: RecommendationSettingsClient
+    readonly dshosExpertSettings: RecommendationSettingsClient
+    readonly dshosSessionTasks: DesktopTaskClient
     $mount(contribution: typeof TYPERT_REMOTE): Promise<() => Promise<void>>
   }
   readonly workspaces: {
@@ -130,9 +141,9 @@ interface ClientContext {
   readonly uiWorkspace: Pick<WorkspacesClient, 'pickDirectory'>
   readonly slots: {
     inject(name: string, callback: () => void): void
-    register(
-      options: { name: string; id: string; order: number; label: string },
-      component: () => JSX.Element | null,
+    register<Props extends object>(
+      options: { name: string; id: string; order: number; label: string; inject?: (sessionId: string) => Partial<Props> },
+      component: (props: Props) => JSX.Element | null,
     ): void
   }
 }
@@ -221,10 +232,6 @@ export async function exportDiagnosticReport(
   }
 }
 
-
-function isInvitationSnapshot(value: PairingOverlaySnapshot | null): value is InvitationSnapshot {
-  return value !== null && value.status !== 'PAIRED' && value.status !== 'REVOKED'
-}
 
 function connectorStatusCopy(value: PairingConnectorStatusSnapshot): {
   readonly title: string
@@ -519,12 +526,16 @@ interface SettingsSections {
   access?: ServiceAccessRemoteClient
   support?: PairingSupportRemoteClient
   diagnostics?: PairingDiagnosticsRemoteClient
+  recommendation?: RecommendationSettingsClient
+  autoReview?: RecommendationSettingsClient
+  expert?: RecommendationSettingsClient
 }
 interface SettingsStore {
   snapshot(): SettingsSections
   subscribe(listener:()=>void):()=>void
 }
-export function SettingsServices({store,floating=false}:{store:SettingsStore;floating?:boolean}):JSX.Element|null {
+interface FeaturePreferences { expert: FeaturePreference; recommendation: FeaturePreference }
+export function SettingsServices({store,features,floating=false}:{store:SettingsStore;features?:FeaturePreferences;floating?:boolean}):JSX.Element|null {
   const sections=useSyncExternalStore(store.subscribe,store.snapshot,store.snapshot)
   if(floating)return sections.update?<ConnectorUpdateNotice remote={sections.update} floating/>:null
   return <>
@@ -535,11 +546,33 @@ export function SettingsServices({store,floating=false}:{store:SettingsStore;flo
     </section>}
     {sections.support?<PairingSupportPanel remote={sections.support}/>:<p>连接反馈服务暂未就绪，可使用安装工具的诊断功能。</p>}
     {sections.diagnostics?<PairingDiagnosticsSetting remote={sections.diagnostics}/>:null}
+    {sections.autoReview ? <AutoReviewSetting remote={sections.autoReview}/> : null}
+    {sections.expert && features?<RecommendationSetting remote={sections.expert} feature={features.expert}/>:null}
+    {sections.recommendation?<RecommendationSetting remote={sections.recommendation} feature={features?.recommendation}/>:null}
   </>
+}
+
+interface DraftSettlementProps extends Pick<RecommendationDockProps, 'useInput' | 'useSession' | 'inputActions'> {
+  protect(sessionId: string): void
+}
+
+function DraftSettlement({ useSession, useInput, inputActions, protect }: DraftSettlementProps): null {
+  const sessionId = useSession(session => session?.removed ? undefined : session?.sessionId)
+  const phase = useInput(input => input?.phase)
+  useLayoutEffect(() => {
+    if (sessionId) protect(sessionId)
+  }, [sessionId, phase, inputActions, protect])
+  return null
 }
 
 export async function apply(ctx: ClientContext): Promise<() => Promise<void>> {
   const disposeRemote=await ctx.remote.$mount(TYPERT_REMOTE)
+  const features: FeaturePreferences = { expert: new FeaturePreference(false), recommendation: new FeaturePreference(true) }
+  const LinkedRecommendation = (props: RecommendationDockProps) => {
+    const epoch = useSyncExternalStore(features.recommendation.subscribe, features.recommendation.snapshot)
+    const qa = useSyncExternalStore(features.recommendation.subscribe, features.recommendation.qaSnapshot)
+    return epoch ? <RecommendationDock key={epoch} {...props} preference={features.recommendation} qa={qa}/> : null
+  }
   let sections:SettingsSections={}
   const listeners=new Set<()=>void>()
   const store:SettingsStore={snapshot:()=>sections,subscribe:listener=>{listeners.add(listener);return()=>{listeners.delete(listener)}}}
@@ -550,11 +583,70 @@ export async function apply(ctx: ClientContext): Promise<() => Promise<void>> {
   // hide pairing; missing core providers show an explicit non-actionable state.
   const pageFiber=ctx.inject(['slots'],c=>{
     for(const slot of ['settings.plugins.tab','plugins.tab'])c.slots.inject(slot,()=>c.slots.register(
-      {name:slot,id:'dshos-link-settings',order:30,label:'DSHOS Link'},()=> <SettingsServices store={store}/>))
+      {name:slot,id:'dshos-link-settings',order:30,label:'DSHOS Link'},()=> <SettingsServices store={store} features={features}/>))
     c.slots.inject('shell.overlay',()=>c.slots.register(
       {name:'shell.overlay',id:'dshos-link-update',order:30,label:'DSHOS Link 更新'},()=> <SettingsServices store={store} floating/>))
   })
   const fibers=[pageFiber,
+    ctx.inject(['slots','remote.dshosRecommendation'], c => {
+      c.slots.inject('conversation.input.overlay', () => c.slots.register<RecommendationDockProps>({
+        name: 'conversation.input.overlay', id: 'dshos-link-recommendation', order: 20,
+        label: '推荐下一句', inject: () => ({ remote: c.remote.dshosRecommendation }),
+      }, LinkedRecommendation))
+    }),
+    ctx.inject(['slots','sessions','conversation'], c => {
+      const sessions = c.get('sessions') as {
+        scope(sessionId: string): ClientContext | undefined
+        sessionOf(scope: ClientContext): NativeRoleSession | undefined
+      }
+      let taskRemote: DesktopTaskClient | undefined
+      const bridge = new ComposerSendBridge(() => taskRemote, sessionId => {
+        const scope = sessions.scope(sessionId)
+        const session = scope && sessions.sessionOf(scope)
+        const conversation = scope?.get('conversation') as { input: { for(scope: ClientContext): RoleComposer } } | undefined
+        const composer = scope && conversation?.input.for(scope)
+        if (composer && session) return { composer, session }
+      }, features.expert.snapshot)
+      const protect = (sessionId: string) => bridge.protect(sessionId)
+      c.slots.inject('conversation.input.overlay', () => c.slots.register<DraftSettlementProps>({
+        name: 'conversation.input.overlay', id: 'dshos-link-draft-settlement', order: 19,
+        label: '输入框草稿保护', inject: () => ({ protect }),
+      }, DraftSettlement))
+      const composerFor = (sessionId: string) => bridge.composerFor(sessionId)
+      const roles = c.inject(['remote.dshosSessionTasks','inputTriggers'], child => {
+        const triggers = child.get('inputTriggers') as { registerSource(source: {
+          trigger: '@'; name: string; candidates(): Promise<readonly []>; onPick(): undefined;
+          codec: { clipboardText(ref: string): string; serialize(ref: string, signal: AbortSignal): Promise<string> };
+        }): () => void }
+        const remote = child.remote.dshosSessionTasks
+        const unregister = triggers.registerSource({
+          trigger: '@', name: roleSource, candidates: async () => [], onPick: () => undefined,
+          codec: { clipboardText: () => roleClipboardText,
+            serialize: (ref, signal) => bridge.serialize(ref, signal) },
+        })
+        taskRemote = remote
+        child.slots.inject('conversation.input.left', () => child.slots.register<RoleCatalogControlProps>({
+          name: 'conversation.input.left', id: 'dshos-link-role-catalog', order: 30,
+          label: '专业助手', inject: () => ({ remote, composerFor, feature: features.expert }),
+        }, RoleCatalogControl))
+        return async () => { if (taskRemote === remote) taskRemote = undefined; unregister() }
+      })
+      return async () => { try { await roles.dispose() } finally { bridge.dispose() } }
+    }),
+    ...(artifactEditingEnabled ? [ctx.inject(['slots','remote.dshosArtifacts'],c=>{
+      const source = createArtifactCardSource(c.remote.dshosArtifacts)
+      c.slots.inject('conversation.chat.assistant-actions', () =>
+        c.slots.register<ArtifactCardSlotProps>({ name: 'conversation.chat.assistant-actions', id: 'dshos-link-artifact',
+          order: 20, label: '图文成果', inject: source }, ArtifactReplyCards))
+      const layout = c.inject(['remote.dshosSessionTasks'], child => {
+        child.slots.inject('conversation.chat.assistant-actions', () =>
+          child.slots.register<ArtifactCardSlotProps & { tasks: DesktopTaskClient }>({
+            name: 'conversation.chat.assistant-actions', id: 'dshos-link-artifact-layout',
+            order: 21, label: '图文排版', inject: sessionId => ({ ...source(sessionId), tasks: child.remote.dshosSessionTasks }),
+          }, ArtifactLayoutSlot))
+      })
+      return async () => { await layout.dispose() }
+    })] : []),
     ctx.inject(['remote.dshosPairing','remote.dshosEnrollment','remote.dshosCloudPairing'],c=>{
       const remote=c.remote.dshosPairing
       set('pairing',{remote,enrollmentRemote:c.remote.dshosEnrollment,cloudRemote:cloudPairingClient(c.remote.dshosCloudPairing)})
@@ -568,6 +660,20 @@ export async function apply(ctx: ClientContext): Promise<() => Promise<void>> {
       return async()=>{set('support',undefined)}
     }),
     ctx.inject(['remote.dshosPairingDiagnostics'],c=>{set('diagnostics',c.remote.dshosPairingDiagnostics);return async()=>{set('diagnostics',undefined)}}),
+    ctx.inject(['remote.dshosRecommendation'],c=>{
+      set('recommendation',c.remote.dshosRecommendation)
+      const detach = features.recommendation.attach(c.remote.dshosRecommendation)
+      return async()=>{detach();set('recommendation',undefined)}
+    }),
+    ctx.inject(['remote.dshosAutoReview'], c => {
+      set('autoReview', c.remote.dshosAutoReview)
+      return async () => { set('autoReview', undefined) }
+    }),
+    ctx.inject(['remote.dshosExpertSettings'],c=>{
+      set('expert',c.remote.dshosExpertSettings)
+      const detach = features.expert.attach(c.remote.dshosExpertSettings)
+      return async()=>{detach();set('expert',undefined)}
+    }),
   ]
   // Do not wait for absent optional providers. Cordis owns each subscription;
   // dispose them together when the client itself is replaced.

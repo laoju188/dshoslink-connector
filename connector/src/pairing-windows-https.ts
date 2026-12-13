@@ -1,3 +1,12 @@
+import { ARTIFACT_READ_PATH, ARTIFACT_READ_REQUEST_MAX_BYTES } from './artifact-read-contract.js'
+import { artifactEditingEnabled } from './artifact-release-policy.js'
+import { SESSION_TASK_PATH, SESSION_TASK_REQUEST_MAX_BYTES } from './session-task-contract.js'
+import { SessionTaskService, type SessionTaskDependencies } from './session-task-service.js'
+import { RECOMMENDATION_SETTINGS_PATH, RECOMMENDATION_SETTINGS_MAX_BYTES,
+  type PhoneFeatureSettings, type PhoneRecommendationSettings } from './recommendation-settings.js'
+import { EXPERT_SETTINGS_PATH } from './expert-settings.js'
+import { SessionArtifactReadService, type ArtifactReadDependencies } from './session-artifact-read.js'
+import type { PairingV1HttpResponse } from './pairing-backend.js'
 import { LinkUsageReporter, linkAuthenticationObserver } from './link-observation.js'
 import { SessionVideoService } from './session-video.js'
 import { SESSION_VIDEO_PATH } from './session-media-contract.js'
@@ -11,7 +20,6 @@ import { loadOrCreateWindowsPairingIdentity } from './pairing-identity-store.js'
 import { join } from 'node:path'
 import { DESKTOP_PAIRING_PATH, desktopPairingCapability } from './desktop-sessions.js'
 import { SERVICE_ENDPOINTS } from './service-environment.js'
-import { LISTENER_SIGNALS } from './pairing-trace-contract.js'
 import { DshMessageQueueRuntime } from './dsh-message-queue-runtime.js'
 import { createDshQueueIdentityLoader } from './dsh-message-queue-identity.js'
 import { createCloudCompatibleQueueLoader } from './cloud-pairing-queue-source.js'
@@ -70,6 +78,8 @@ export interface WindowsPairingHttpsRuntime {
   readonly runtime: WindowsPairingRuntime
   readonly hosts?: readonly string[]
   readonly lanDiagnostic?: LanCandidateDiagnostic
+  readonly readDesktopArtifact?: (body: string, signal?: AbortSignal) => Promise<PairingV1HttpResponse>
+  readonly desktopSessionTask?: (body: string, signal?: AbortSignal) => Promise<PairingV1HttpResponse>
   refreshHosts?(hosts: readonly string[]): Promise<void>
   stop(): Promise<void>
 }
@@ -121,6 +131,8 @@ export async function startWindowsPairingHttpsRuntime(
   let runtime: WindowsPairingRuntime | undefined
   let listeners: PairingLanListeners | undefined
   let sessionRequestRouter: SessionRequestRouter | undefined
+  let desktopArtifactRead: SessionArtifactReadService | undefined
+  let desktopSessionTasks: SessionTaskService | undefined
   let sessionVideo: SessionVideoService | undefined
   let relayBusinessWorker: RelayBusinessWorkerController | undefined
   let criticalNotificationWorker: CriticalNotificationDeliveryWorkerController | undefined
@@ -131,31 +143,64 @@ export async function startWindowsPairingHttpsRuntime(
     sessionVideo = new SessionVideoService(authorizer, dependencies.sessionDetailSource)
     const pairingHandler = createPairingV1RequestHandler(runtime.backend)
     const currentRuntime = runtime
-    if (dependencies.dshQueuePort && runtime.registration && runtime.enrollment) {
+    let artifactRead: ArtifactReadDependencies | undefined
+    let recommendationSettings: PhoneRecommendationSettings | undefined
+    let expertSettings: PhoneFeatureSettings | undefined
+    let sessionTasks: SessionTaskDependencies | undefined
+    let sessionAutoReview: import('./session-auto-review.js').SessionAutoReviewDependencies | undefined
+    if ((dependencies.dshQueuePort || dependencies.artifactRead || dependencies.recommendationSettings || dependencies.expertSettings || dependencies.sessionTasks || dependencies.autoReviewStatus)
+      && runtime.registration && runtime.enrollment) {
       const assertRuntime = (): void => { if (queueClosed) throw Error('queue_runtime_closed') }
       const legacy=[runtime.registration.registration,runtime.enrollment.enrollment]
       const cloud=dependencies.cloudQueueSource?.(currentRuntime.currentBinding,assertRuntime)
       const loadIdentity=cloud?createCloudCompatibleQueueLoader(legacy,cloud,currentRuntime.currentBinding,assertRuntime)
         :createDshQueueIdentityLoader(legacy,currentRuntime.currentBinding,assertRuntime)
-      usage=new LinkUsageReporter(loadIdentity,currentRuntime.currentBinding,dependencies.linkObservation??(()=>undefined),
-        CONNECTOR_VERSION,SERVICE_ENDPOINTS.registrationDirectoryName==='registration-sandbox'?'SANDBOX':'PRODUCTION')
-      diagnosticReporter=new LinkDiagnosticReporter(loadIdentity,currentRuntime.currentBinding,dependencies.linkObservation??(()=>undefined),
-        CONNECTOR_VERSION,SERVICE_ENDPOINTS.registrationDirectoryName==='registration-sandbox'?'SANDBOX':'PRODUCTION')
-      messageQueueRuntime = new DshMessageQueueRuntime({
-        directory: join(options.rootDirectory, SERVICE_ENDPOINTS.registrationStateDirectoryName, 'message-queue-v1'),
+      if (dependencies.sessionTasks) {
+        sessionTasks = { source: dependencies.sessionTasks, loadIdentity }
+        desktopSessionTasks = new SessionTaskService({}, sessionTasks)
+      }
+      if (dependencies.recommendationSettings) recommendationSettings = { profile: dependencies.recommendationSettings, loadIdentity }
+      if (dependencies.expertSettings) expertSettings = { profile: dependencies.expertSettings, loadIdentity }
+      if (dependencies.autoReviewStatus) sessionAutoReview = { source: dependencies.autoReviewStatus, directory: options.rootDirectory, loadIdentity }
+      const readAccess = dependencies.artifactRead
+      if (readAccess) artifactRead = 'openSession' in readAccess ? {
+        available: () => readAccess.available(),
+        openSession: (identity, scope, signal) => readAccess.openSession(identity, scope, signal),
         loadIdentity,
-        port: dependencies.dshQueuePort, assertRuntime,
-      })
+      } : { reader: readAccess.reader,
+        authorizeSession: (principal, target, signal) => readAccess.authorizeSession(principal, target, signal),
+        loadIdentity }
+      if (artifactEditingEnabled && artifactRead && 'openSession' in artifactRead) {
+        desktopArtifactRead = new SessionArtifactReadService({}, artifactRead)
+      }
+      if (dependencies.dshQueuePort) {
+        usage=new LinkUsageReporter(loadIdentity,currentRuntime.currentBinding,dependencies.linkObservation??(()=>undefined),
+          CONNECTOR_VERSION,SERVICE_ENDPOINTS.registrationDirectoryName==='registration-sandbox'?'SANDBOX':'PRODUCTION')
+        diagnosticReporter=new LinkDiagnosticReporter(loadIdentity,currentRuntime.currentBinding,dependencies.linkObservation??(()=>undefined),
+          CONNECTOR_VERSION,SERVICE_ENDPOINTS.registrationDirectoryName==='registration-sandbox'?'SANDBOX':'PRODUCTION')
+        messageQueueRuntime = new DshMessageQueueRuntime({
+          directory: join(options.rootDirectory, SERVICE_ENDPOINTS.registrationStateDirectoryName, 'message-queue-v1'),
+          loadIdentity,
+          port: dependencies.dshQueuePort, assertRuntime,
+        })
+      }
     }
-    sessionRequestRouter = new SessionRequestRouter(runtime.backend, { ...dependencies, messageQueueRuntime, observeBusinessRequest:()=>usage?.capture('lan') })
+    sessionRequestRouter = new SessionRequestRouter(runtime.backend, { ...dependencies, artifactRead, recommendationSettings, expertSettings, sessionTasks, sessionAutoReview, messageQueueRuntime,
+      observeBusinessRequest:()=>usage?.capture('lan') })
     relayBusinessWorker = dependencies.relayBusinessWorker ?? new RelayBusinessWorker({
       ...dependencies,
+      artifactRead,
+      sessionTasks,
+      sessionAutoReview,
+      recommendationSettings,
+      expertSettings,
       observeConnection,
       messageQueueRuntime,
       credentialStore: runtime.relayConnectorCredentialStore,
       registrationNotificationProvider: runtime.notificationConnectorCredentialStore,
       rootKeyStore: runtime.relayRootKeyStore,
       currentBinding: runtime.currentBinding,
+      captureActivePairingAuthority: binding => currentRuntime.backend.captureActivePairingAuthority(binding),
       onRegistrationState: healthy => currentRuntime.registrationNotificationState?.(healthy),
       observeAuthenticationTrace:observeAuthentication,
       observeAuthentication:linkAuthenticationObserver(()=>usage,dependencies.cloudAuthenticationObserver,'relay'),
@@ -222,6 +267,9 @@ export async function startWindowsPairingHttpsRuntime(
       handler: (request, context) => routeRequest(request, context.remoteAddress),
       requestByteLimit: (path, authorization, connectionGeneration) => {
         if (path.split(/[?#]/, 1)[0]?.startsWith(DSH_ENROLLMENT_PREFIX)) return 8192
+        if (path.split(/[?#]/, 1)[0] === ARTIFACT_READ_PATH) return ARTIFACT_READ_REQUEST_MAX_BYTES
+        if (path.split(/[?#]/, 1)[0] === SESSION_TASK_PATH) return SESSION_TASK_REQUEST_MAX_BYTES
+        if ([RECOMMENDATION_SETTINGS_PATH, EXPERT_SETTINGS_PATH].includes(path.split(/[?#]/, 1)[0]!)) return RECOMMENDATION_SETTINGS_MAX_BYTES
         return authorizer.authorize(authorization, connectionGeneration)
           ? (path === DSH_QUEUE_PATH ? 32768 : path === SESSION_IMAGE_MESSAGE_PATH ? SESSION_IMAGE_MESSAGE_REQUEST_MAX_BYTES : sessionFileRequestByteLimit(path))
           : undefined
@@ -249,6 +297,8 @@ export async function startWindowsPairingHttpsRuntime(
     relayBusinessWorker.start()
     criticalNotificationWorker?.start()
   } catch (error) {
+    desktopArtifactRead?.dispose()
+    desktopSessionTasks?.dispose()
     queueClosed = true; usage?.close();diagnosticReporter?.close()
     const listenerStop=listeners?.stop()
     try { runtime?.dispose() } catch { /* Keep the original startup cause. */ }
@@ -272,10 +322,16 @@ export async function startWindowsPairingHttpsRuntime(
     get bootstrapBaseUrl(){return `http://${listeners!.hosts()[0]??options.host}:${options.bootstrapPort}`},
     refreshHosts:(hosts:readonly string[])=>listeners!.refresh(hosts),
     runtime,
+    readDesktopArtifact: desktopArtifactRead ? (body: string, signal?: AbortSignal) =>
+      desktopArtifactRead!.handleDesktop(body, () => runtime.currentBinding(), signal) : undefined,
+    desktopSessionTask: desktopSessionTasks ? (body: string, signal?: AbortSignal) =>
+      desktopSessionTasks!.handleDesktop(body, () => runtime.currentBinding(), signal) : undefined,
     async stop(): Promise<void> {
       if (stopped) return
       stopped = true
       queueClosed = true; usage?.close();diagnosticReporter?.close()
+      desktopArtifactRead?.dispose()
+      desktopSessionTasks?.dispose()
       let firstError: unknown
       const listenerStop=listeners!.stop().catch(error=>{firstError??=error})
       try { runtime.dispose() } catch (error) { firstError = error }

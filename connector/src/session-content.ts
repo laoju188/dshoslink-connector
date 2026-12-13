@@ -1,4 +1,4 @@
-import { contentPage, isContentPageRequest, type ContentBlock, type ContentMessage, type ContentPageRequest } from './session-content-page.js'
+import { contentBlockRevision, contentPage, isContentPageRequest, type ContentBlock, type ContentMessage, type ContentPageRequest } from './session-content-page.js'
 import { eventAudio, supportedAudioType } from './session-audio-contract.js'
 import { eventSessionMedia } from './session-media-contract.js'
 import { imageReference } from './session-image-contract.js'
@@ -258,4 +258,12 @@ export function sessionContentResponse(raw: unknown, request: SessionContentRequ
   }},'dsh:'+request.sessionId,request.page,version === 8 ? 5 : version === 7 ? 4 : version === 6 ? 3 : version === 5 ? 2 : 1)
   return JSON.stringify({type:'session_detail',protocolVersion:version,sessionId:request.sessionId,
     capturedThroughSeq:previous<0?null:previous,page,...(version===8?{processTurn:request.processTurn}:{})})
+}
+
+/** Uses the same text-block revision as the public conversation protocols 7 and 8. */
+export function artifactAnswerTextReference(sessionId: string, event: Record<string, unknown>) {
+  const message = projected(event, 8)
+  const anchor = message?.blocks.find(block => block.kind === 'text' && block.text?.trim())
+  if (!message || !anchor || message.role !== 'assistant') return
+  return { answerBlockIndex: anchor.index, answerRevision: contentBlockRevision('dsh:' + sessionId, 4, message, anchor) }
 }

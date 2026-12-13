@@ -1,3 +1,12 @@
+import { randomUUID } from 'node:crypto'
+import { ARTIFACT_READ_PATH } from './artifact-read-contract.js'
+import { SESSION_TASK_PATH } from './session-task-contract.js'
+import { SessionTaskService, type SessionTaskAuthorizer, type SessionTaskDependencies } from './session-task-service.js'
+import { handleSessionAutoReview, SESSION_AUTO_REVIEW_PATH, type SessionAutoReviewDependencies } from './session-auto-review.js'
+import { phoneFeatureSettings, phoneRecommendationSettings, RECOMMENDATION_SETTINGS_PATH,
+  type PhoneFeatureSettings, type PhoneRecommendationSettings } from './recommendation-settings.js'
+import { EXPERT_SETTINGS_PATH } from './expert-settings.js'
+import { SessionArtifactReadService, type ArtifactReadDependencies } from './session-artifact-read.js'
 import { DSH_QUEUE_PATH, DSH_QUEUE_PREFIX } from './dsh-message-queue-contract.js'
 import { createDesktopSessionsHandler, DESKTOP_HOST_PATH, DESKTOP_SESSIONS_PATH, DESKTOP_SESSION_ACTION_PATH, DESKTOP_WORKSPACE_ACTION_PATH,
   type DesktopSessionsSource, type DesktopForkJournal } from './desktop-sessions.js'
@@ -81,12 +90,17 @@ import {
 } from './critical-notification.js'
 
 const SESSION_PATHS = new Set([
+  SESSION_AUTO_REVIEW_PATH,
   DESKTOP_HOST_PATH, DESKTOP_SESSIONS_PATH, DESKTOP_SESSION_ACTION_PATH, DESKTOP_WORKSPACE_ACTION_PATH,
   DSH_QUEUE_PATH,
   SESSION_LIST_PATH,
   SESSION_DETAIL_PATH,
   SESSION_MESSAGE_PATH,
   SESSION_IMAGE_PATH,
+  ARTIFACT_READ_PATH,
+  RECOMMENDATION_SETTINGS_PATH,
+  EXPERT_SETTINGS_PATH,
+  SESSION_TASK_PATH,
   SESSION_IMAGE_MESSAGE_PATH,
   SESSION_STATE_PATH,
   SESSION_CANCEL_PATH,
@@ -121,6 +135,11 @@ function isUsageRequest(request:PairingV1HttpRequest):boolean {
   }catch{return false}
 }
 export interface SessionRequestRouterDependencies {
+  readonly sessionAutoReview?: SessionAutoReviewDependencies
+  readonly artifactRead?: ArtifactReadDependencies
+  readonly recommendationSettings?: PhoneRecommendationSettings
+  readonly expertSettings?: PhoneFeatureSettings
+  readonly sessionTasks?: SessionTaskDependencies
   readonly observeBusinessRequest?: () => (() => void) | undefined
   readonly desktopSessionsSource?: DesktopSessionsSource
   readonly desktopForkJournal?: DesktopForkJournal
@@ -147,6 +166,9 @@ export function isSessionRequestPath(path: string): boolean {
 }
 
 export class SessionRequestRouter {
+  private readonly autoReviewRouteInstance = randomUUID()
+  private readonly artifactRead?: SessionArtifactReadService
+  private readonly sessionTasks?: SessionTaskService
   private readonly desktopSessionsHandler
   private readonly messageQueue?: DshMessageQueueHttp
   private readonly diagnosticHandler
@@ -167,7 +189,10 @@ export class SessionRequestRouter {
   private readonly criticalNotificationHandler
   private readonly sessionFileService: SessionFileUploadService
 
-  constructor(private readonly authorizer: SessionListAuthorizer, private readonly dependencies: SessionRequestRouterDependencies = {}) {
+  constructor(private readonly authorizer: SessionListAuthorizer & SessionTaskAuthorizer,
+    private readonly dependencies: SessionRequestRouterDependencies = {}, private readonly route: 'lan' | 'relay' = 'lan') {
+    if (dependencies.artifactRead) this.artifactRead = new SessionArtifactReadService(authorizer, dependencies.artifactRead)
+    if (dependencies.sessionTasks) this.sessionTasks = new SessionTaskService(authorizer, dependencies.sessionTasks)
     this.desktopSessionsHandler = createDesktopSessionsHandler(authorizer, dependencies.desktopSessionsSource, dependencies.desktopForkJournal)
     if (dependencies.messageQueueRuntime) this.messageQueue = new DshMessageQueueHttp(authorizer, dependencies.messageQueueRuntime)
     this.diagnosticHandler = createDiagnosticReadHandler(authorizer, dependencies.diagnosticSource)
@@ -200,7 +225,8 @@ export class SessionRequestRouter {
     )
     this.sessionModelHandler = createSessionModelRequestHandler(authorizer, dependencies.sessionModelSource)
     this.sessionUsageHandler = createSessionUsageRequestHandler(authorizer, dependencies.sessionUsageSource)
-    this.sessionStreamHandler = createSessionStreamRequestHandler(authorizer, dependencies.sessionStreamSource)
+    this.sessionStreamHandler = createSessionStreamRequestHandler(authorizer, dependencies.sessionStreamSource,
+      dependencies.recommendationSettings ? id => dependencies.recommendationSettings!.profile.shortMobileWait(id) : undefined)
     this.criticalNotificationHandler = createCriticalNotificationRequestHandler(
       authorizer,
       dependencies.criticalNotificationSource,
@@ -222,6 +248,14 @@ export class SessionRequestRouter {
   }
   private async dispatch(request: PairingV1HttpRequest): Promise<PairingV1HttpResponse> {
     const barePath = request.path.split(/[?#]/, 1)[0]!
+    if (barePath === ARTIFACT_READ_PATH) return this.artifactRead?.handle(request) ?? { status: 404, body: '' }
+    if (barePath === SESSION_TASK_PATH) return this.sessionTasks?.handle(request) ?? { status: 404, body: '' }
+    if (barePath === RECOMMENDATION_SETTINGS_PATH) return this.dependencies.recommendationSettings
+      ? phoneRecommendationSettings(request, this.authorizer, this.dependencies.recommendationSettings) : { status: 404, body: '' }
+    if (barePath === SESSION_AUTO_REVIEW_PATH) return this.dependencies.sessionAutoReview
+      ? handleSessionAutoReview(request, this.authorizer, this.dependencies.sessionAutoReview, this.autoReviewRouteInstance, this.route) : { status: 404, body: '' }
+    if (barePath === EXPERT_SETTINGS_PATH) return this.dependencies.expertSettings
+      ? phoneFeatureSettings(request, this.authorizer, this.dependencies.expertSettings, EXPERT_SETTINGS_PATH) : { status: 404, body: '' }
     if ([DESKTOP_HOST_PATH, DESKTOP_SESSIONS_PATH, DESKTOP_SESSION_ACTION_PATH, DESKTOP_WORKSPACE_ACTION_PATH].includes(barePath)) return this.desktopSessionsHandler(request)
     if (barePath === DSH_QUEUE_PATH) return this.messageQueue?.handle(request) ?? { status: 404, body: '' }
     if (barePath === SESSION_STATE_PATH && isDiagnosticReadBody(request.body)) return this.diagnosticHandler(request)
@@ -252,6 +286,8 @@ export class SessionRequestRouter {
   }
 
   dispose(): Promise<void> {
+    this.artifactRead?.dispose()
+    this.sessionTasks?.dispose()
     this.messageQueue?.close()
     this.sessionDetailHandler.dispose()
     this.sessionImageService.dispose()

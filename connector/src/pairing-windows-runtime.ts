@@ -1,3 +1,5 @@
+import type { ArtifactReadAccess } from './session-artifact-read.js'
+import type { SessionTaskSource } from './session-task-service.js'
 import type { LinkObserver } from './link-observation.js'
 import type { ConnectionObserver } from './connection-observations.js'
 import { PairingStartupError } from './pairing-startup-error.js'
@@ -68,6 +70,11 @@ export interface WindowsPairingRuntimeOptions {
 }
 
 export interface WindowsPairingRuntimeDependencies {
+  readonly autoReviewStatus?: import('./session-auto-review.js').AutoReviewStatusSource
+  readonly artifactRead?: ArtifactReadAccess
+  readonly sessionTasks?: SessionTaskSource
+  readonly recommendationSettings?: import('./recommendation-settings.js').ProfileRecommendationSettings
+  readonly expertSettings?: import('./expert-settings.js').ProfileExpertSettings
   readonly authenticationTrace?: (id:string)=>import('./authentication-trace.js').AuthenticationTrace|undefined
   readonly observeAuthentication?: import('./authentication-observations.js').AuthenticationObserver
   readonly linkObservation?: () => LinkObserver | undefined

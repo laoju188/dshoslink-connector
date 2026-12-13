@@ -1,4 +1,9 @@
-import type { PairingV1HttpRequest, PairingV1HttpResponse } from './pairing-backend.js'
+import { pairingResponseCanDeliver, type PairingV1HttpRequest, type PairingV1HttpResponse } from './pairing-backend.js'
+import { ARTIFACT_READ_PATH, ARTIFACT_READ_REQUEST_MAX_BYTES } from './artifact-read-contract.js'
+import { SESSION_TASK_PATH, SESSION_TASK_REQUEST_MAX_BYTES } from './session-task-contract.js'
+import { SESSION_AUTO_REVIEW_PATH, MAX_AUTO_REVIEW_REQUEST_BYTES } from './session-auto-review.js'
+import { RECOMMENDATION_SETTINGS_PATH, RECOMMENDATION_SETTINGS_MAX_BYTES } from './recommendation-settings.js'
+import { EXPERT_SETTINGS_PATH } from './expert-settings.js'
 import {
   SESSION_CANCEL_PATH,
   SESSION_CONTROL_REQUEST_MAX_BYTES,
@@ -110,6 +115,11 @@ function isRelayBusinessRequestShapeAllowed(
   contentType: '' | 'application/json' | 'application/octet-stream',
   bodyBytes: number,
 ): boolean {
+  if (path === ARTIFACT_READ_PATH) return method === 'POST' && contentType === 'application/json' && bodyBytes <= ARTIFACT_READ_REQUEST_MAX_BYTES
+  if (path === SESSION_TASK_PATH) return method === 'POST' && contentType === 'application/json' && bodyBytes <= SESSION_TASK_REQUEST_MAX_BYTES
+  if (path === SESSION_AUTO_REVIEW_PATH) return method === 'POST' && contentType === 'application/json' && bodyBytes <= MAX_AUTO_REVIEW_REQUEST_BYTES
+  if (path === RECOMMENDATION_SETTINGS_PATH || path === EXPERT_SETTINGS_PATH) return method === 'POST' && contentType === 'application/json'
+    && bodyBytes <= RECOMMENDATION_SETTINGS_MAX_BYTES
   const maximum = path === SESSION_STATE_PATH || path === SESSION_CANCEL_PATH
     ? SESSION_CONTROL_REQUEST_MAX_BYTES
     : path === SESSION_QUESTION_LIST_PATH || path === SESSION_QUESTION_RESPONSE_PATH
@@ -196,6 +206,7 @@ export function encodeRelayBusinessResponse(
   requestId: string,
   response: PairingV1HttpResponse,
 ): readonly Uint8Array[] {
+  if (!pairingResponseCanDeliver(response)) response = { status: 401, body: '' }
   if (!REQUEST_ID_PATTERN.test(requestId)
     || !Number.isInteger(response.status) || response.status < 100 || response.status > 599
     || (response.contentType !== undefined && response.contentType !== 'application/json')) return failure()

@@ -91,6 +91,78 @@ test('observation callback runs only after valid authentication and cannot block
   } finally { authentication.dispose() }
 })
 
+test('admitted binding continuity tolerates token rotation and does not survive explicit invalidation or trust change', () => {
+  const store = new InMemoryPairingTrustStore(activeRecord())
+  const authentication = new InMemoryPairingAuthentication(store, STORED_SERVER_PIN, { now: () => NOW })
+  function authenticate() {
+    const challenge = authentication.start(PAIRING_ID, CLIENT_NONCE)
+    assert.equal(challenge.ok, true)
+    const result = authentication.respond(challenge.pairingId, challenge.clientNonce, challenge.connectionGeneration, signedResponse(challenge))
+    assert.equal(result.ok, true)
+    return { token: authorization(result), generation: result.connectionGeneration.toString('base64url') }
+  }
+  try {
+    const first = authenticate()
+    const admitted = authentication.captureBindingContinuity(first.token, first.generation)
+    assert.ok(admitted?.())
+    const second = authenticate()
+    assert.equal(authentication.captureBindingContinuity(first.token, first.generation), undefined)
+    assert.equal(authentication.authorize(first.token, first.generation), false)
+    assert.ok(authentication.authorize(second.token, second.generation))
+    assert.ok(admitted?.())
+    authentication.invalidate()
+    assert.equal(admitted?.(), false)
+    const third = authenticate()
+    const fresh = authentication.captureBindingContinuity(third.token, third.generation)
+    assert.ok(fresh?.())
+    assert.equal(admitted?.(), false)
+    store.replace(activeRecord('revoked'))
+    assert.equal(fresh?.(), false)
+  } finally { authentication.dispose() }
+})
+
+test('Auto authority survives token rotation but rejects changed trust and explicit invalidation', () => {
+  const initial = activeRecord()
+  const store = new InMemoryPairingTrustStore(initial)
+  const auth = new InMemoryPairingAuthentication(store, STORED_SERVER_PIN, { now: () => NOW })
+  const binding = { pairingId: initial.pairingId, mobilePublicKeyRaw: initial.mobilePublicKeyRaw }
+  function authenticate() {
+    const challenge = auth.start(PAIRING_ID, CLIENT_NONCE)
+    assert.ok(challenge.ok)
+    const result = auth.respond(challenge.pairingId, challenge.clientNonce, challenge.connectionGeneration, signedResponse(challenge))
+    assert.ok(result.ok)
+    return [authorization(result), result.connectionGeneration.toString('base64url')] as const
+  }
+  try {
+    const relay = auth.captureActivePairingAuthority(binding)
+    assert.ok(relay)
+    assert.ok(relay.current())
+    const first = authenticate()
+    const lan = auth.captureAutoReviewAuthority(...first)
+    assert.ok(lan)
+    assert.ok(lan.current())
+    const second = authenticate()
+    assert.equal(auth.captureAutoReviewAuthority(...first), undefined)
+    assert.equal(lan.current(), true)
+    assert.equal(relay.current(), true)
+    const changed = { ...initial, mobilePublicKeyRaw: Buffer.alloc(32, 11).toString('base64url'), updatedAt: NOW + 1 }
+    store.replace(changed)
+    const newer = auth.captureActivePairingAuthority({ ...binding, mobilePublicKeyRaw: changed.mobilePublicKeyRaw })
+    assert.ok(newer)
+    assert.ok(newer.current())
+    assert.equal(lan.signal.aborted, true)
+    assert.equal(relay.signal.aborted, true)
+    store.replace(initial)
+    assert.equal(auth.captureAutoReviewAuthority(...second)?.current(), true)
+    assert.equal(relay.current(), false)
+    assert.equal(newer.signal.aborted, true)
+    const current = auth.captureActivePairingAuthority(binding)!
+    auth.invalidate()
+    assert.equal(current.signal.aborted, true)
+    assert.equal(current.current(), false)
+  } finally { auth.dispose() }
+})
+
 test('authenticates an active Ed25519 mobile key and returns only independent copies', () => {
   const authentication = createAuthentication()
   const challenge = authentication.start(PAIRING_ID, CLIENT_NONCE)

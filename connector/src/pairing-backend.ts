@@ -1,5 +1,5 @@
 import { TextDecoder } from 'node:util'
-import { InMemoryPairingAuthentication, type PairingAuthorizationBinding, type PairingAuthenticationResponseResult, type PairingAuthenticationStartResult } from './pairing-auth.js'
+import { InMemoryPairingAuthentication, type AutoReviewPairingAuthority, type PairingAuthorizationBinding, type PairingAuthenticationResponseResult, type PairingAuthenticationStartResult } from './pairing-auth.js'
 import { TransientInvitationStore, type PairingOverlayController, type PairingOverlaySnapshot } from './pairing-overlay.js'
 import { InMemoryPairingTrustStore, type PairingTrustRecord, type PairingTrustStore } from './pairing-trust-store.js'
 
@@ -23,7 +23,13 @@ export interface PairingV1HttpRequest {
   readonly method: string; readonly path: string; readonly contentType?: string; readonly body: Uint8Array
   readonly authorization?: string; readonly connectionGeneration?: string; readonly signal?: AbortSignal
 }
-export interface PairingV1HttpResponse { readonly status: number; readonly contentType?: 'application/json'; readonly body: string }
+export interface PairingV1HttpResponse {
+  readonly status: number; readonly contentType?: 'application/json'; readonly body: string
+  readonly canDeliver?: () => boolean
+}
+export function pairingResponseCanDeliver(response: PairingV1HttpResponse): boolean {
+  try { return response.canDeliver?.() ?? true } catch { return false }
+}
 interface ParsedMessage { readonly type: string; readonly pairingVersion: number; readonly pairingId: string; readonly clientNonce: string; readonly connectionGeneration?: string; readonly signature?: string }
 function decodeCanonicalBase64Url(value: unknown, length: number): Buffer | undefined {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) return undefined
@@ -97,6 +103,18 @@ authorizePairing(
     connectionGeneration: unknown,
   ): PairingAuthorizationBinding | undefined {
     return this.authentication?.authorizePairing(authorization, connectionGeneration)
+  }
+
+  captureBindingContinuity(authorization: unknown, connectionGeneration: unknown): (() => boolean) | undefined {
+    return this.authentication?.captureBindingContinuity(authorization, connectionGeneration)
+  }
+
+  captureAutoReviewAuthority(authorization: unknown, connectionGeneration: unknown): AutoReviewPairingAuthority | undefined {
+    return this.authentication?.captureAutoReviewAuthority(authorization, connectionGeneration)
+  }
+
+  captureActivePairingAuthority(binding: PairingAuthorizationBinding): AutoReviewPairingAuthority | undefined {
+    return this.authentication?.captureActivePairingAuthority(binding)
   }
 
 authenticateStart(pairingId: Buffer, clientNonce: Buffer): PairingAuthenticationStartResult {

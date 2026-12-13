@@ -6,7 +6,7 @@ import {
 import { isIPv4 } from 'node:net'
 import type { Duplex } from 'node:stream'
 import {
-  MAX_PAIRING_MESSAGE_BYTES,
+  pairingResponseCanDeliver,
   type PairingV1HttpRequest,
   type PairingV1HttpResponse,
 } from './pairing-backend.js'
@@ -60,6 +60,7 @@ function isRfc1918Ipv4(host: string): boolean {
 }
 
 function send(response: ServerResponse, result: PairingHttpsResponse): void {
+  if ('canDeliver' in result && !pairingResponseCanDeliver(result)) return sendEmpty(response, 401)
   const headers: Record<string, string | number> = {
     'Content-Length': Buffer.byteLength(result.body),
     'Cache-Control': 'no-store',
@@ -232,7 +233,7 @@ export async function startPairingHttpsServer(
     sockets.add(socket)
     socket.once('close', () => sockets.delete(socket))
   })
-  server.on('clientError', (error, socket) => {
+  server.on('clientError', (_error, socket) => {
     socket.end('HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
   })
   try {

@@ -150,7 +150,7 @@ foreach ($file in $releaseFiles) {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $stage $file)
 }
 Copy-Item -LiteralPath (Join-Path $connectorRoot 'docs\windows-installation.md') -Destination (Join-Path $stage 'README.md')
-foreach ($file in @('dsh-desktop-compatibility.md', 'one-click-upgrade.md', 'pairing-diagnostics.md')) {
+foreach ($file in @('dsh-desktop-compatibility.md', 'one-click-upgrade.md', 'pairing-diagnostics.md', 'custom-experts.md')) {
   Copy-Item -LiteralPath (Join-Path $connectorRoot "docs\$file") -Destination (Join-Path $stage $file)
 }
 

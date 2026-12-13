@@ -525,6 +525,87 @@ test('preserves non-success HTTP status without retrying', async () => {
   }
 })
 
+test('Auto requires the same live event generation on the authenticated ticket and the control channel', async () => {
+  const root = temporaryRoot()
+  let generation = Buffer.alloc(16, 1).toString('base64url')
+  let echo: string | undefined
+  const controller = new AbortController()
+  const store = createStore(root, new TestProtector(), () => BINDING, {
+    now: () => NOW,
+    async notificationTransport(_credential, handlers) {
+      handlers.onMode('events')
+      let close!: (code: number) => void
+      return { generation, closed: new Promise<number>(resolve => { close = resolve }), dispose: () => close(4012) }
+    },
+    fetch: async (_url, init) => {
+      assert.equal(new Headers(init?.headers).get('X-Dshos-Relay-Watch'), generation)
+      const r = validTicketResponse()
+      r.headers.set('X-Dshos-Relay-Grant-Ms', '60000')
+      if (echo) r.headers.set('X-Dshos-Relay-Watch', echo)
+      return r
+    },
+  })
+  const open = () => store.openNotifications({ signal: controller.signal, onMode() {}, onPending() {} })
+  async function claim() {
+    const ticket = await store.claimTicket()
+    assert.ok('ticket' in ticket)
+    return ticket.autoGrantSignal
+  }
+  try {
+    await provision(store)
+    const first = await open()
+    assert.equal(await claim(), undefined)
+    echo = Buffer.alloc(16, 2).toString('base64url')
+    assert.equal(await claim(), undefined)
+    echo = generation
+    const before = await claim()
+    assert.equal(before?.aborted, false)
+    echo = generation = Buffer.alloc(16, 3).toString('base64url')
+    const second = await open()
+    assert.ok(before?.aborted)
+    const current = await claim()
+    first!.dispose()
+    await first!.closed
+    assert.equal(current?.aborted, false)
+    second!.dispose()
+    await second!.closed
+    assert.ok(current?.aborted)
+  } finally { controller.abort(); rmSync(root, { recursive: true, force: true }) }
+})
+
+test('Auto grant is optional, measured from the ticket request and never revives after clock rollback', async () => {
+  const root = temporaryRoot()
+  let elapsed = 0
+  const replies: Array<readonly string[]> = [[], ['500'], ['0'], ['0500'], ['14400001'], ['500', '600']]
+  try {
+    const store = createStore(root, new TestProtector(), () => BINDING, {
+      fetch: async () => {
+        elapsed += 40
+        const response = validTicketResponse()
+        for (const value of replies.shift() ?? []) response.headers.append('X-Dshos-Relay-Grant-Ms', value)
+        return response
+      },
+      now: () => NOW + elapsed,
+      monotonic: () => 100 + elapsed,
+    })
+    await provision(store)
+    for (const expected of [undefined, 460, undefined, undefined, undefined, undefined]) {
+      const ticket = await store.claimTicket()
+      assert.equal(ticket.status, 200)
+      assert.ok('ticket' in ticket)
+      assert.equal(ticket.autoGrantRemainingMs?.(), expected)
+      if (ticket.autoGrantRemainingMs) {
+        elapsed -= 1
+        assert.equal(ticket.autoGrantRemainingMs(), 0)
+        elapsed += 2
+        assert.equal(ticket.autoGrantRemainingMs(), 0)
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('only a bounded integer Retry-After on 429 supplies a recovery delay, with no automatic retry', async () => {
   for (const [status, header, delay] of [
     [429, '1', 1000], [429, '7', 7000], [429, '60', 60000],

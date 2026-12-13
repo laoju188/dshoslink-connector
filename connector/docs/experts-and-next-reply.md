@@ -1,8 +1,8 @@
 # 应用密码学顾问与推荐下一句
 
-鸿蒙版 **DSHOS Link 1.2.1** 已在华为应用市场上架。[更新手机](https://dshoslink.cn/open) 后，在官方 DSH **0.2.2-rc.5** 的 **插件 → DSHOS Link** 中检查 [Windows 插件 0.3.1](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.1)。已配对的用户可以继续打开原会话。
+鸿蒙版 **DSHOS Link 1.2.1** 已在华为应用市场上架。[更新手机](https://dshoslink.cn/open) 后，在官方 DSH **0.2.2-rc.5** 的 **插件 → DSHOS Link** 中检查 [Windows 插件 0.3.2](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.2)。已配对的用户可以继续打开原会话。
 
-本仓库的源码构建对应公开标签 [v0.2.21](https://github.com/laoju188/dshoslink-connector/tree/v0.2.21)。
+本仓库提供 0.3.2 的源码及[构建说明](building-windows-package.md)。
 
 ## 分别打开或关闭
 
@@ -40,7 +40,7 @@
 
 ## 让 AI 调整或新建专家
 
-在电脑端更新到 **0.3.1**，打开 DSH 的普通对话。先让 AI 运行 `npx -y @dshos-link/connector@0.3.1 status`，从「专家配置」一行找到当前电脑的 `experts.json`。第一次创建时可从 `{"schemaVersion":1,"experts":[]}` 开始。请 AI 先展示改动，确认后再保存，保留已有专家。指令中不要放真实密码、令牌或密钥。
+在电脑端更新到 **0.3.2**，打开 DSH 的普通对话。先让 AI 运行 `npx -y @dshos-link/connector@0.3.2 status`，从「专家配置」一行找到当前电脑的 `experts.json`。第一次创建时可从 `{"schemaVersion":1,"experts":[]}` 开始。请 AI 先展示改动，确认后再保存，保留已有专家。指令中不要放真实密码、令牌或密钥。
 
 **调整内置专家**，可以把这段话交给桌面 AI。
 
@@ -64,7 +64,7 @@
 
 关闭推荐后，已采纳的草稿会保留。
 
-**只看到短建议？** 鸿蒙版 1.2.0 已支持短建议，较长的内容可能显示为暂不可用。请先确认手机为 1.2.1、电脑插件为 0.3.1。下图用一条短建议演示采纳前后的变化。
+**只看到短建议？** 鸿蒙版 1.2.0 已支持短建议，较长的内容可能显示为暂不可用。请先确认手机为 1.2.1、电脑插件为 0.3.2。下图用一条短建议演示采纳前后的变化。
 
 | 手机上出现建议 | 点「使用推荐」后 |
 | --- | --- |

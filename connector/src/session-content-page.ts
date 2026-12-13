@@ -56,10 +56,16 @@ const splitSurrogate = (s: string, at: number) => at > 0 && at < s.length
 interface Position { message: number; block: number; offset: number }
 
 /** No aggregate transcript copy/cache or total-history cap. Host owns its read-only surface. */
+export function contentBlockRevision(scope: string, version: number, m: ContentMessage, b: ContentBlock): string {
+  const pageScope = version > 1 ? scope + '\0content-v' + Math.min(version, 4) : scope
+  return createHash('sha256').update(JSON.stringify([pageScope, m.id, m.role, m.seq, m.operationId, b.index, b.kind]))
+    .update(version >= 3 && b.toolGroup ? '\0tool:' + b.toolGroup : '')
+    .update('\0').update(JSON.stringify(b.media ?? b.audio ?? b.image ?? b.processTurn) ?? b.text ?? '', 'utf16le').digest('hex')
+}
+
 export function contentPage(source: ContentSource, scope: string, request: ContentPageRequest, version: 1 | 2 | 3 | 4 | 5 = 1): ContentPage {
   if (![1,2,3,4,5].includes(version) || !isContentPageRequest(request) || !Number.isSafeInteger(source.length) || source.length < 0) throw Error('content_request')
   // An already visible block remains a valid anchor for the complete export.
-  const pageScope = version > 1 ? scope + '\0content-v' + Math.min(version,4) : scope
   let cachedIndex = -1, cached: ContentMessage | null = null
   const at = (index: number): ContentMessage | null => {
     if (cachedIndex !== index) { cachedIndex = index; cached = source.get(index) }
@@ -76,9 +82,7 @@ export function contentPage(source: ContentSource, scope: string, request: Conte
   let hashed: ContentBlock | null = null, hashedId = '', revision = ''
   const rev = (m: ContentMessage, b: ContentBlock): string => {
     if (b !== hashed || m.id !== hashedId) {
-      revision = createHash('sha256').update(JSON.stringify([pageScope,m.id,m.role,m.seq,m.operationId,b.index,b.kind]))
-        .update(version >= 3 && b.toolGroup ? '\0tool:' + b.toolGroup : '')
-        .update('\0').update(JSON.stringify(b.media ?? b.audio ?? b.image ?? b.processTurn) ?? b.text ?? '', 'utf16le').digest('hex')
+      revision = contentBlockRevision(scope, version, m, b)
       hashed = b; hashedId = m.id
     }
     return revision

@@ -101,6 +101,7 @@ function Invoke-DshosDesktopManager {
       $status = Get-DshosBalanceProfile $command 'desktop'
       Write-Host ('DSH 桌面版：' + (Invoke-DshosCommand $command @('--version')))
       Write-Host ('插件版本：' + [string]$status.connectorVersion)
+      Write-Host ('专家配置：' + (Join-Path $profileRoot '.dshos-link\pairing-v1\experts.json'))
       Write-Host '桌面宿主由官方应用管理；本插件不另开网页版实例。'
       return
     }

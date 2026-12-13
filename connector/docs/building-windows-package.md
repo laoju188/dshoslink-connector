@@ -1,6 +1,6 @@
 # 构建 Windows 连接器
 
-本页从仓库源码构建 Windows 连接器 0.2.21，对应公开标签 [v0.2.21](https://github.com/laoju188/dshoslink-connector/tree/v0.2.21)。0.3.1 的 Windows 正式安装包通过 [npm](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.1) 分发。安装用户请查看 [Windows 安装说明](windows-installation.md)。
+本页从仓库源码构建 Windows 连接器 0.3.2。该版本的 Windows 正式安装包通过 [npm](https://www.npmjs.com/package/@dshos-link/connector/v/0.3.2) 分发。安装用户请查看 [Windows 安装说明](windows-installation.md)。
 
 在 `connector` 目录使用 Node.js 24 与 pnpm 11.7.0。
 
@@ -29,3 +29,9 @@ corepack pnpm@11.7.0 build
 3. 同样下载 [npm 0.2.15 包](https://registry.npmjs.org/@dshos-link/connector/-/connector-0.2.15.tgz)，外包 SHA-256 为 `ccd79ec32e280987408a0c5124ecac8769e42ba57d0ea7c7c574b0f06777a58e`。提取 `package/dist/updater.tgz`，核对 SHA-256 为 `e911c7bd24f4f1e5173b793c98e356144a92c0c89122ab146f3e43c05696c8e5`，设置 `DSHOS_UPGRADE_HELPER_FROM_0215`。
 4. 同样下载 [npm 0.2.16 包](https://registry.npmjs.org/@dshos-link/connector/-/connector-0.2.16.tgz)，外包 SHA-256 为 `acfef96c5913a5e641b88c549673cd895190a624685902780852634d79667d94`。提取 `package/dist/updater.tgz`，核对 SHA-256 为 `35e0faefca923cebae958051c54fee1f7b5e0a9fca98626c427164726ae459cb`，设置 `DSHOS_UPGRADE_HELPER_FROM_0216`。
 5. 完成构建后运行 `corepack pnpm@11.7.0 test:updater-migration`，检查 0.1.3、0.1.4 和 0.1.5 助手迁移、原记录保留和本地文件有改动时的保护。
+
+## 自动审查与中继回归
+
+`pnpm build` 会将 [Auto 适配代码](../vendor/guarded-auto/README.md) 和原 MIT 许可一并输出到 dist。默认测试覆盖会话授权、退出和权限变化。构建源码无需连接模型或登录手机。
+
+要复测断线后原任务的行为，请另备官方 Windows DSH 0.2.2-rc.5 的 SDK。将 `DSH_CONTENT_SDK_ROOT` 指向包含 `@deepseek-ai` 的 node_modules 目录，在 connector 目录运行 `corepack pnpm@11.7.0 run test:relay-rc5`。这三项测试使用本机宿主模块与合成任务，不消耗模型额度。

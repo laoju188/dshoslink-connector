@@ -1,5 +1,6 @@
 import {ENTRY_EVENTS,ENTRY_BLOCK_REASONS,validEntry} from './pairing-entry-observation.js'
 import { z } from 'zod/mini'
+import { artifactEditingEnabled } from './artifact-release-policy.js'
 import {
   DIAGNOSTIC_REMOTE_NAMESPACE,
   DIAGNOSTIC_REPORT_V1_SCHEMA,
@@ -469,6 +470,68 @@ export const SERVICE_ACCESS_REMOTE_DESCRIPTORS=['status','refresh'].map(method=>
   id:`@dshos-link/connector#dshosServiceAccess/${method}`,service:'dshosServiceAccess',namespace:'dshosServiceAccess',method,
   invocation:{kind:'direct' as const},parameters:[],result:{mode:'strict' as const,typeSymbol:`@dshos-link/connector#dshosServiceAccess/${method}:result`,
     schema:serviceAccessViewSchema,create:()=>serviceAccessViewSchema}} as const))
+
+const artifactDesktopBody = z.string().check(z.maxLength(4096))
+const artifactDesktopResult = z.strictObject({
+  status: z.number().check(z.minimum(100), z.maximum(599)),
+  body: z.string().check(z.maxLength(184320)),
+})
+const ARTIFACT_DESKTOP_DESCRIPTOR = {
+  id: '@dshos-link/connector#dshosArtifacts/read', service: 'dshosArtifacts', namespace: 'dshosArtifacts', method: 'read',
+  invocation: { kind: 'direct' },
+  parameters: [{ name: 'body', wire: 'body', source: 'json', codec: { mode: 'strict',
+    typeSymbol: '@dshos-link/connector#dshosArtifacts/body', schema: artifactDesktopBody, create: () => artifactDesktopBody } }],
+  result: { mode: 'strict', typeSymbol: '@dshos-link/connector#dshosArtifacts/read:result',
+    schema: artifactDesktopResult, create: () => artifactDesktopResult },
+} as const
+
+const recommendationBody = z.string().check(z.maxLength(1024))
+const recommendationResult = z.strictObject({
+  status: z.number().check(z.int(), z.minimum(100), z.maximum(599)),
+  body: z.string().check(z.maxLength(1024)),
+})
+const RECOMMENDATION_DESKTOP_DESCRIPTOR = {
+  id: '@dshos-link/connector#dshosRecommendation/request', service: 'dshosRecommendation',
+  namespace: 'dshosRecommendation', method: 'request', invocation: { kind: 'direct' },
+  parameters: [{ name: 'body', wire: 'body', source: 'json', codec: { mode: 'strict',
+    typeSymbol: '@dshos-link/connector#dshosRecommendation/body', schema: recommendationBody, create: () => recommendationBody } }],
+  result: { mode: 'strict', typeSymbol: '@dshos-link/connector#dshosRecommendation/request:result',
+    schema: recommendationResult, create: () => recommendationResult },
+} as const
+
+const AUTO_REVIEW_DESKTOP_DESCRIPTOR = {
+  id: '@dshos-link/connector#dshosAutoReview/request', service: 'dshosAutoReview',
+  namespace: 'dshosAutoReview', method: 'request', invocation: { kind: 'direct' },
+  parameters: [{ name: 'body', wire: 'body', source: 'json', codec: { mode: 'strict',
+    typeSymbol: '@dshos-link/connector#dshosAutoReview/body', schema: recommendationBody, create: () => recommendationBody } }],
+  result: { mode: 'strict', typeSymbol: '@dshos-link/connector#dshosAutoReview/request:result',
+    schema: recommendationResult, create: () => recommendationResult },
+} as const
+
+const EXPERT_SETTINGS_DESKTOP_DESCRIPTOR = {
+  id: '@dshos-link/connector#dshosExpertSettings/request', service: 'dshosExpertSettings',
+  namespace: 'dshosExpertSettings', method: 'request', invocation: { kind: 'direct' },
+  parameters: [{ name: 'body', wire: 'body', source: 'json', codec: { mode: 'strict',
+    typeSymbol: '@dshos-link/connector#dshosExpertSettings/body', schema: recommendationBody, create: () => recommendationBody } }],
+  result: { mode: 'strict', typeSymbol: '@dshos-link/connector#dshosExpertSettings/request:result',
+    schema: recommendationResult, create: () => recommendationResult },
+} as const
+
+// This file is shared with the browser. The server checks the UTF-8 byte limit.
+const sessionTaskDesktopBody = z.string().check(z.maxLength(69632))
+const sessionTaskDesktopResult = z.strictObject({
+  status: z.number().check(z.int(), z.minimum(100), z.maximum(599)),
+  body: z.string().check(z.maxLength(69632)),
+})
+const SESSION_TASK_DESKTOP_DESCRIPTOR = {
+  id: '@dshos-link/connector#dshosSessionTasks/request', service: 'dshosSessionTasks',
+  namespace: 'dshosSessionTasks', method: 'request', invocation: { kind: 'direct' },
+  parameters: [{ name: 'body', wire: 'body', source: 'json', codec: { mode: 'strict',
+    typeSymbol: '@dshos-link/connector#dshosSessionTasks/body', schema: sessionTaskDesktopBody, create: () => sessionTaskDesktopBody } }],
+  result: { mode: 'strict', typeSymbol: '@dshos-link/connector#dshosSessionTasks/request:result',
+    schema: sessionTaskDesktopResult, create: () => sessionTaskDesktopResult },
+} as const
+
 export const REMOTE_DESCRIPTORS = [
   ...PAIRING_REMOTE_DESCRIPTORS,
   ...DEFAULT_WORKSPACE_REMOTE_DESCRIPTORS,
@@ -478,6 +541,11 @@ export const REMOTE_DESCRIPTORS = [
   ...SUPPORT_REMOTE_DESCRIPTORS,
   ...CLOUD_PAIRING_REMOTE_DESCRIPTORS,
   ...SERVICE_ACCESS_REMOTE_DESCRIPTORS,
+  ...(artifactEditingEnabled ? [ARTIFACT_DESKTOP_DESCRIPTOR] : []),
+  RECOMMENDATION_DESKTOP_DESCRIPTOR,
+  EXPERT_SETTINGS_DESKTOP_DESCRIPTOR,
+  AUTO_REVIEW_DESKTOP_DESCRIPTOR,
+  SESSION_TASK_DESKTOP_DESCRIPTOR,
 ] as const
 
 export const TYPERT_REMOTE = {

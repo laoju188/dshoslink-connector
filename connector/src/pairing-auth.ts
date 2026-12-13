@@ -49,6 +49,11 @@ export interface PairingAuthorizationBinding {
   readonly mobilePublicKeyRaw: string
 }
 
+export interface AutoReviewPairingAuthority {
+  readonly signal: AbortSignal
+  current(): boolean
+}
+
 interface PendingChallenge {
   readonly record: PairingTrustRecord
   readonly pairingId: Buffer
@@ -120,6 +125,9 @@ export class InMemoryPairingAuthentication {
   private readonly randomBytes: (size: number) => Uint8Array
   private challenge: PendingChallenge | undefined
   private authorization: ActiveAuthorization | undefined
+  private bindingEpoch = 0
+  private bindingLifetime = new AbortController()
+  private authorityRecord?: PairingTrustRecord
   private disabled = false
   private readonly observeChallenge?: PairingAuthenticationDependencies['observeChallenge']
 
@@ -239,6 +247,7 @@ export class InMemoryPairingAuthentication {
     }
     this.clearAuthorization()
     this.clearChallenge()
+    this.trackBinding(record)
     this.authorization = {
       record,
       connectionGeneration: Buffer.from(generationView),
@@ -276,10 +285,64 @@ export class InMemoryPairingAuthentication {
     }
   }
 
+  /**
+   * An admitted local operation may outlive its request's token. Prove that
+   * the same signed-in pairing is still active, including after another AUTH.
+   */
+  captureBindingContinuity(authorization: unknown, connectionGeneration: unknown): (() => boolean) | undefined {
+    const record = this.authorization?.record
+    if (!record || !this.authorizePairing(authorization, connectionGeneration)) return
+    const epoch = this.bindingEpoch
+    const id = Buffer.from(record.pairingId, 'base64url')
+    return () => {
+      if (this.disabled || this.bindingEpoch !== epoch) return false
+      const active = this.authorization
+      if (!active || !sameRecord(active.record, record)) return false
+      const current = this.readActiveRecord(id)
+      return this.bindingEpoch === epoch && this.authorization === active && current !== undefined && sameRecord(current, record)
+    }
+  }
+
+  captureAutoReviewAuthority(authorization: unknown, connectionGeneration: unknown): AutoReviewPairingAuthority | undefined {
+    const binding = this.authorizePairing(authorization, connectionGeneration)
+    return binding && this.captureActivePairingAuthority(binding)
+  }
+
+  /** Requires a binding already authenticated by the relay or by local AUTH. */
+  captureActivePairingAuthority(binding: PairingAuthorizationBinding): AutoReviewPairingAuthority | undefined {
+    if (this.disabled) return
+    const id = Buffer.from(binding.pairingId, 'base64url')
+    const record = this.readActiveRecord(id)
+    if (!record || record.mobilePublicKeyRaw !== binding.mobilePublicKeyRaw) return
+    this.trackBinding(record)
+    const signal = this.bindingLifetime.signal
+    let ended = false
+    return { signal, current: () => {
+      if (ended || this.disabled || signal.aborted) return false
+      const current = this.readActiveRecord(id)
+      ended = !current || !sameRecord(record, current)
+      return !ended && !signal.aborted
+    } }
+  }
+
+  private trackBinding(record: PairingTrustRecord): void {
+    if (this.authorityRecord && !sameRecord(record, this.authorityRecord)) this.endBindingAuthority()
+    this.authorityRecord = record
+  }
+
+  private endBindingAuthority(): void {
+    const old = this.bindingLifetime
+    this.bindingLifetime = new AbortController()
+    this.authorityRecord = undefined
+    old.abort()
+  }
+
   invalidate(): void {
     if (this.disabled) return
+    this.bindingEpoch++
     this.clearChallenge()
     this.clearAuthorization()
+    this.endBindingAuthority()
   }
 
   revoke(): void {
@@ -356,9 +419,10 @@ export class InMemoryPairingAuthentication {
   }
 
   private clearAuthorization(): void {
-    this.authorization?.connectionGeneration.fill(0)
-    this.authorization?.connectionToken.fill(0)
+    const previous = this.authorization
     this.authorization = undefined
+    previous?.connectionGeneration.fill(0)
+    previous?.connectionToken.fill(0)
   }
 
   private copyChallenge(challenge: PendingChallenge): PairingAuthenticationStartResult {

@@ -22,6 +22,7 @@ export interface RelayNotificationHandlers {
   readonly onRegistrationState?: (healthy: boolean) => void
 }
 export interface RelayNotificationSession {
+  readonly generation?: string
   readonly closed: Promise<number>
   closeReason?(): NotificationDetail['cause']
   dispose(): void
@@ -114,7 +115,8 @@ function openNotifications(credential: Uint8Array, handlers: RelayNotificationHa
           handlers.onMode(frame.mode)
           if (handlers.signal.aborted) throw new Error()
           settled = true
-          resolve({ closed, closeReason:()=>closeReason, dispose: () => {closeReason='host_stopped';socket.terminate()} })
+          resolve({ closed, ...(!registrationOnly && mode === 'events' ? { generation } : {}),
+            closeReason:()=>closeReason, dispose: () => {closeReason='host_stopped';socket.terminate()} })
           if (watch) {
             registrationWatch = new RegistrationNotificationWatch(nonce => {
               if (socket.bufferedAmount > 4096) throw new Error()

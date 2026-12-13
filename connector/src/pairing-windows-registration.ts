@@ -13,6 +13,17 @@ import {WindowsLanInspector} from './windows-lan-diagnostic.js'
 import { ConnectionObservations, observeConnection } from './connection-observations.js'
 import { createDshQueuePort } from './dsh-message-queue-driver.js'
 import { createDesktopSessionsSource } from './desktop-session-source.js'
+import { registerAutoReview } from './auto-review.js'
+import { createAutoReviewStatusSource } from './session-auto-review.js'
+import { registerHostArtifactReads } from './artifact-host-reader.js'
+import { registerHostSessionTasks } from './session-task-registration.js'
+import { DesktopTaskRemote } from './session-task-desktop-remote.js'
+import { DesktopArtifactRemote } from './artifact-desktop-remote.js'
+import { artifactEditingEnabled } from './artifact-release-policy.js'
+import { ProfileRecommendationSettings } from './recommendation-settings.js'
+import { ProfileExpertSettings } from './expert-settings.js'
+import { protectExistingFeatureSetting } from './private-sqlite.js'
+import { RecommendationSettingsRemote } from './recommendation-settings-remote.js'
 import { DesktopForkJournal } from './desktop-sessions.js'
 import { createDiagnosticReadSource } from './diagnostic-http.js'
 import { PairingSupport, PairingSupportRemote } from './pairing-support.js'
@@ -513,6 +524,7 @@ export async function registerWindowsPairingRuntime(
   const options = readWindowsPairingControlRegistrationOptions(ctx.baseUrl, env)
   if (options === undefined) return undefined
   const diagnostics = createPairingDiagnostics(options.rootDirectory, env)
+  if (readRuntimeDshVersion() === '0.2.2-rc.5') registerAutoReview(ctx)
   const authenticationObservations=new AuthenticationObservations(()=>performance.now(),()=>JSON.stringify(controller.currentRuntime()?.runtime.currentBinding()??null))
   await diagnostics.ready
   new PairingDiagnosticsRemote(ctx, diagnostics)
@@ -615,8 +627,31 @@ export async function registerWindowsPairingRuntime(
     }})
   new CloudPairingRemote(ctx,cloudHost)
   ctx.effect(()=>()=>cloudHost.dispose(),'dshos-link-cloud-pairing')
+  const hostVersion = readRuntimeDshVersion()
+  const supportsTaskHost = hostVersion === '0.2.2-rc.5'
+  const supportsFeatureHost = hostVersion === '0.2.2-rc.3' || supportsTaskHost
+  // Protect files the previous connector left open at the old receipt limit
+  // even if the new plugin is restarted before a settings screen is opened.
+  await Promise.all([
+    protectExistingFeatureSetting(options.rootDirectory, 'recommendation')
+      .catch(() => ctx.logger.warn('Could not verify recommendation settings rollback protection')),
+    ...(supportsTaskHost ? [protectExistingFeatureSetting(options.rootDirectory, 'expert')
+      .catch(() => ctx.logger.warn('Could not verify expert settings rollback protection'))] : []),
+  ])
+  const recommendationSettings = new ProfileRecommendationSettings(options.rootDirectory, supportsFeatureHost ? ctx : undefined)
+  const expertSettings = supportsTaskHost ? new ProfileExpertSettings(options.rootDirectory) : undefined
+  new RecommendationSettingsRemote(ctx, recommendationSettings)
+  if (expertSettings) new RecommendationSettingsRemote(ctx, expertSettings, 'dshosExpertSettings')
+  ctx.effect(() => () => recommendationSettings.close(), 'dshos-link-recommendation-settings')
+  ctx.effect(() => () => expertSettings?.close(), 'dshos-link-expert-settings')
   const runtimeSources: WindowsPairingRuntimeDependencies = {
     ...runtimeDependencies,
+    recommendationSettings,
+    expertSettings,
+    artifactRead: runtimeDependencies.artifactRead ?? (supportsFeatureHost
+      ? registerHostArtifactReads(ctx, options.rootDirectory) : undefined),
+    sessionTasks: runtimeDependencies.sessionTasks ?? (supportsTaskHost
+      ? registerHostSessionTasks(ctx, options.rootDirectory, expertSettings) : undefined),
     linkObservation:()=>diagnostics.linkObserver(),
     cloudPairingActive:()=>cloudHost.active()||cloudRetained(),
     cloudAuthenticationObserver:pairingId=>cloudHost.observeAuthentication(pairingId),
@@ -659,6 +694,7 @@ export async function registerWindowsPairingRuntime(
     sessionMessageSource: runtimeDependencies.sessionMessageSource ?? sessionMessageSource(ctx),
     sessionControlSource: runtimeDependencies.sessionControlSource ?? sessionControlSource(ctx),
     sessionApprovalSource: runtimeDependencies.sessionApprovalSource ?? approvalMonitor,
+    autoReviewStatus: runtimeDependencies.autoReviewStatus ?? createAutoReviewStatusSource(ctx),
     sessionQuestionSource: runtimeDependencies.sessionQuestionSource ?? questionMonitor,
     sessionFileSource: runtimeDependencies.sessionFileSource ?? sessionFileSource(ctx),
     sessionModelSource: runtimeDependencies.sessionModelSource ?? sessionModelSource(ctx),
@@ -686,6 +722,10 @@ export async function registerWindowsPairingRuntime(
     candidatePairs,
     startRuntime,
   })
+  if (artifactEditingEnabled && runtimeSources.artifactRead && 'openSession' in runtimeSources.artifactRead) {
+    new DesktopArtifactRemote(ctx, () => controller.currentRuntime()?.readDesktopArtifact)
+  }
+  if (runtimeSources.sessionTasks) new DesktopTaskRemote(ctx, () => controller.currentRuntime()?.desktopSessionTask)
   const lanInspector=new WindowsLanInspector(()=>{
     const runtime=controller.currentRuntime()
     return runtime?{host:runtime.host,port:runtime.port,pid:process.pid,program:process.execPath}:undefined
