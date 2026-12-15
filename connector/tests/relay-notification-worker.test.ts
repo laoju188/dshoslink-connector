@@ -74,7 +74,7 @@ function fixture(t: TestContext, fail?: () => unknown, firstOpen?: Promise<void>
     },
   })
   return { worker, claims: () => claims, opens: () => opens, businessCloses: () => businessCloses,
-    refresh: () => { revision++ }, finish: () => businessDispose(), disconnect: (code: number) => controlClose(code),
+    callbacks: () => handlers!, refresh: () => { revision++ }, finish: () => businessDispose(), disconnect: (code: number) => controlClose(code),
     pending(n = 1) { ticket = route(n); assert.ok(handlers); handlers.onPending(ticket) },
     selectTicket(n: number) { ticket = route(n) },
     expired() { assert.ok(handlers); handlers.onPending({ ...route(9), expiresAtEpochMs: Date.now() - 1 }) },
@@ -248,4 +248,20 @@ test('authenticated legacy rollback is re-negotiated after five minutes without 
   t.mock.timers.tick(299_999); await drain(); assert.equal(opens, 1)
   t.mock.timers.tick(30001); await drain(); assert.equal(opens, 2); assert.deepEqual(modes, ['legacy', 'events'])
   await standby.stop()
+})
+
+test('a closed notification generation cannot deliver a late request for the same binding', async t => {
+  const f = fixture(t); f.worker.start()
+  try {
+    await f.step()
+    const old = f.callbacks()
+    f.disconnect(1006); await f.step(); await f.step(1100)
+    assert.equal(f.opens(), 2)
+    old.onPending(route(1)); await f.step()
+    assert.equal(f.claims(), 0)
+    f.pending(2); await f.step()
+    assert.equal(f.claims(), 1)
+    old.onPending(route(3)); await f.step()
+    assert.equal(f.businessCloses(), 0)
+  } finally { await f.worker.stop() }
 })

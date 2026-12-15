@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { computerUsePrompt } from './computer-use-question.js'
+import { isDsh030Host } from './connector-metadata.js'
 import { readRuntimeDshVersion } from './runtime-version.js'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -101,6 +103,13 @@ export class Dsh015Api {
       }
       throw new Error('DSH opening unavailable')
     } finally { clearTimeout(timeout); abort.abort() }
+  }
+
+  private modelCatalog(): unknown {
+    // Do not fall back to a different model source after a provider failure.
+    return isDsh030Host(this.runtimeDshVersion)
+      ? this.call('modelController', 'catalog')
+      : this.call('sessionController', 'modelCatalog')
   }
 
   private async sessionOpening(sessionId: unknown): Promise<RecordValue> {
@@ -221,14 +230,14 @@ export class Dsh015Api {
     }),
     newSessionModels: (r: RpcRequest) => this.response(r, async () => {
       // Discover the host defaults without opening or creating a conversation.
-      const catalog = await this.call('sessionController', 'modelCatalog')
+      const catalog = await this.modelCatalog()
       if (this.lifetime.signal.aborted || !record(catalog) || !record(catalog.default)
         || !Array.isArray(catalog.routableProviders)) throw new Error('Invalid DSH model catalog')
       return { current: catalog.default, routable: catalog.routableProviders.includes(catalog.default.provider),
         groups: catalog.groups, failures: catalog.failures }
     }),
     models: (r: RpcRequest) => this.response(r, async () => {
-      const catalog = await this.call('sessionController', 'modelCatalog')
+      const catalog = await this.modelCatalog()
       const frame = await this.sessionOpening(r.payload.sessionId)
       if (!record(catalog) || !record(frame.projections) || !record(frame.projections.values)
         || !Array.isArray(catalog.routableProviders)) throw new Error('Invalid DSH model catalog')
@@ -346,7 +355,7 @@ export class Dsh015Api {
   private async startCarrier(): Promise<void> {
     const gateway = this.service('typertGateway')
     if (!record(gateway.wireStream) || typeof gateway.wireStream.open !== 'function') throw new Error('DSH event carrier unavailable')
-    const peerCarrier = ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5'].includes(this.runtimeDshVersion)
+    const peerCarrier = ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2'].includes(this.runtimeDshVersion)
     if (peerCarrier) {
       // The authenticated phone routes remain the admission boundary. This
       // dedicated in-process Peer belongs only to this bridge, never a browser
@@ -389,7 +398,8 @@ export class Dsh015Api {
         if (frame.type !== 'waterfall') continue
         if (typeof frame.eventId !== 'string' || typeof frame.agentId !== 'string' || !record(frame.request)) throw new Error('Invalid DSH request')
         const kind = frame.event === 'approval/request' ? 'approval' : frame.event === 'user-questions/request' ? 'question' : undefined
-        if (kind === undefined || this.pending.size >= 100) {
+        if (kind === undefined || this.pending.size >= 100
+          || (kind === 'question' && computerUsePrompt(frame.request.questions) === null)) {
           if (this.releasing >= 100) throw new Error('DSH event release overflow')
           this.releasing++
           void this.result(clientId, frame.eventId, { kind: 'next' })

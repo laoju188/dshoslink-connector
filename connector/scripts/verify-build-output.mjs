@@ -25,7 +25,7 @@ export function verifyBuildOutput(root = process.cwd()) {
   const digest=file=>createHash('sha256').update(readFileSync(resolve(root,file))).digest('hex')
   if(updater.name!=='@dshos-link/connector-updater'||updater.version!==UPGRADE_HELPER_VERSION||digest('dist/updater.tgz')!==updater.sha256)
     throw Error('Upgrade coordinator payload is missing or inconsistent; run the complete build')
-  const files=['scripts/build-updater.mjs','src/connector-upgrade-preflight.ts','src/connector-upgrade-policy.ts','src/connector-metadata.ts','package.json','updater/src/compatibility.mjs','updater/src/core.mjs','updater/src/archive.mjs','updater/src/index.mjs','updater/src/remote.mjs','updater/src/client.jsx','LICENSE','THIRD_PARTY_NOTICES.md']
+  const files=['scripts/build-updater.mjs','src/connector-upgrade-preflight.ts','src/connector-upgrade-policy.ts','src/connector-upgrade-legacy.ts','src/connector-metadata.ts','package.json','updater/src/compatibility.mjs','updater/src/core.mjs','updater/src/archive.mjs','updater/src/index.mjs','updater/src/remote.mjs','updater/src/client.jsx','LICENSE','THIRD_PARTY_NOTICES.md']
   if(!updater.sources||files.some(file=>digest(file)!==updater.sources[file]))
     throw Error('Upgrade coordinator output is stale; run the complete build after source changes')
 }

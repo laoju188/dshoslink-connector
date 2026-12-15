@@ -1,3 +1,4 @@
+import { isDsh030Host } from './connector-metadata.js'
 import { displayBalance, projectBalance, type SessionBalance } from './session-balance.js'
 import { symbols, type Context } from '@deepseek-ai/cordis'
 
@@ -171,7 +172,7 @@ export function createSessionBalanceReader(dependencies: {
 
 export function registerSessionBalanceReader(ctx: Context, version: string, hostKind: 'desktop' | 'web' | 'unknown' = 'unknown') {
   const reader = createSessionBalanceReader({
-    rc5Desktop: hostKind === 'desktop' && version === '0.2.2-rc.5',
+    rc5Desktop: hostKind === 'desktop' && (version === '0.2.2-rc.5' || isDsh030Host(version)),
     service: provider => ctx.get(provider === 'deepseek-account' ? 'deepseekAccount' : 'deepseekBalance'),
     client: () => ({ version, locale: Intl.DateTimeFormat().resolvedOptions().locale,
       timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }),

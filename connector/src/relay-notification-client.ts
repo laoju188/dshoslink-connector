@@ -1,4 +1,5 @@
 import WebSocket from 'ws'
+import { randomBytes } from 'node:crypto'
 import { cloudTransportCause } from './cloud-pairing-progress.js'
 import type { NotificationDetail, ConnectionEvent } from './pairing-support-contract.js'
 import { SERVICE_ENDPOINTS } from './service-environment.js'
@@ -24,6 +25,7 @@ export interface RelayNotificationHandlers {
 export interface RelayNotificationSession {
   readonly generation?: string
   readonly closed: Promise<number>
+  recheck?(): void
   closeReason?(): NotificationDetail['cause']
   dispose(): void
 }
@@ -64,6 +66,8 @@ function openNotifications(credential: Uint8Array, handlers: RelayNotificationHa
     let closeResolve!: (code: number) => void
     const closed = new Promise<number>(done => { closeResolve = done })
     let watchdog: NodeJS.Timeout | undefined
+    let probe: { nonce: Buffer; timer: NodeJS.Timeout } | undefined
+    let confirmed = -Infinity
     let registrationWatch: RegistrationNotificationWatch | undefined
     const initial = setTimeout(() => fail(new RelayNotificationError(0,undefined,'timeout')), 8000); initial.unref()
     const arm = (): void => {
@@ -76,6 +80,26 @@ function openNotifications(credential: Uint8Array, handlers: RelayNotificationHa
       if (!settled) { settled = true; reject(error) }
       socket.terminate()
     }
+    const confirm = (): void => {
+      confirmed = performance.now()
+      clearTimeout(probe?.timer)
+      probe = undefined
+      arm()
+    }
+    // One round trip on a delayed scheduler tick or a network transition.
+    // A server ping alone doesn't prove it can receive our traffic.
+    const recheck = (): void => {
+      if (socket.readyState !== WebSocket.OPEN || probe || performance.now() - confirmed < 2000) return
+      const nonce = randomBytes(16)
+      const lost = () => {
+        if (probe?.nonce === nonce) fail(new RelayNotificationError(0, undefined, 'heartbeat_lost'))
+      }
+      const timer = setTimeout(lost, 3000)
+      timer.unref()
+      probe = { nonce, timer }
+      try { socket.ping(nonce, true, error => { if (error) lost() }) } catch { lost() }
+    }
+    socket.on('pong', data => { if (probe?.nonce.equals(data)) confirm() })
     const abort = (): void => fail(new RelayNotificationError(0,undefined,'cancelled'))
     handlers.signal.addEventListener('abort', abort, { once: true })
     socket.on('upgrade', response => {
@@ -115,7 +139,7 @@ function openNotifications(credential: Uint8Array, handlers: RelayNotificationHa
           handlers.onMode(frame.mode)
           if (handlers.signal.aborted) throw new Error()
           settled = true
-          resolve({ closed, ...(!registrationOnly && mode === 'events' ? { generation } : {}),
+          resolve({ closed, recheck, ...(!registrationOnly && mode === 'events' ? { generation } : {}),
             closeReason:()=>closeReason, dispose: () => {closeReason='host_stopped';socket.terminate()} })
           if (watch) {
             registrationWatch = new RegistrationNotificationWatch(nonce => {
@@ -132,7 +156,7 @@ function openNotifications(credential: Uint8Array, handlers: RelayNotificationHa
             || frame.generation !== generation || typeof frame.nonce !== 'string' || !canonical(frame.nonce)) throw new Error()
           // Delayed replies cannot renew health; nor should they disconnect a
           // still-useful business notification channel after a probe timeout.
-          if (registrationWatch.accept(frame.nonce)) arm()
+          if (registrationWatch.accept(frame.nonce)) confirm()
           return
         }
         if (registrationOnly || mode !== 'events' || Object.keys(frame).sort().join(',') !== 'expiresAtEpochMs,generation,routeId,type,version'
@@ -152,6 +176,7 @@ function openNotifications(credential: Uint8Array, handlers: RelayNotificationHa
     socket.once('close', code => {
       if(closeReason==='unknown')closeReason='peer_closed'
       registrationWatch?.stop()
+      clearTimeout(probe?.timer); probe = undefined
       clearTimeout(initial); if (watchdog) clearTimeout(watchdog)
       handlers.signal.removeEventListener('abort', abort)
       if (!settled) { settled = true; reject(code===4403?new ServiceAccessHint():new RelayNotificationError(0)) }
@@ -183,6 +208,7 @@ export class RelayNotificationStandby {
   private opening?: Promise<void>
   private abort?: AbortController
   private session?: RelayNotificationSession
+  private continuous?: () => boolean
   private policyCheck?: Promise<unknown>
   private policyAbort?: AbortController
   private policyStopped = false
@@ -201,7 +227,21 @@ export class RelayNotificationStandby {
   start(): void {
     if (!this.stopped) return
     this.stopped = false; this.check()
-    this.watching = setInterval(() => this.check(), 1000); this.watching.unref()
+    let mono = performance.now()
+    this.watching = setInterval(() => {
+      const next = performance.now()
+      const delayed = next - mono >= 5000
+      mono = next
+      this.check()
+      if (delayed) this.session?.recheck?.()
+    }, 1000)
+    this.watching.unref()
+  }
+
+  recheck(): void {
+    if (this.stopped || this.paused || this.retry || !this.session) return
+    this.check()
+    this.session?.recheck?.()
   }
 
   async stop(): Promise<void> {
@@ -243,11 +283,25 @@ export class RelayNotificationStandby {
       return
     }
     if(this.policyStopped){this.policyStopped=false;this.paused=false;this.failures=0}
+    if (this.session && this.continuous && !this.continuous()) {
+      this.session.dispose()
+      return
+    }
     if (!this.context || this.paused || this.retry || this.opening || this.session) return
     const epoch = this.epoch
     const abort = new AbortController(); this.abort = abort
+    // A large change in the distance between the clocks makes the original
+    // service-time estimate unreliable. Latch the uncertainty for this socket,
+    // including hints still queued behind a cooldown. Only a new response can
+    // supply a fresh estimate. This does not infer a service-side revocation.
+    const offset = Date.now() - performance.now()
+    let validClock = true
+    const continuous = () => {
+      if (Math.abs(Date.now() - performance.now() - offset) >= 5000) validClock = false
+      return validClock
+    }
     const current = (): boolean => {
-      if (this.stopped || this.epoch !== epoch || abort.signal.aborted) return false
+      if (this.stopped || this.epoch !== epoch || this.abort !== abort || abort.signal.aborted) return false
       try { return this.options.context() === this.context } catch { return false }
     }
     const operation = (async () => {
@@ -263,17 +317,21 @@ export class RelayNotificationStandby {
             legacy = mode === 'legacy'
             observeConnection(this.options.observe,'relay_notify',legacy?'legacy':'ok',undefined,{cause:'unknown',recovery:'ready'})
             this.options.onMode(mode)
-          }, onPending: route => { if (current()) {
+          }, onPending: route => { if (current() && (!route.remainingMs || continuous())) {
             observeConnection(this.options.observe,'relay_notify_delivery','ok',route.routeId)
-            this.options.onPending(route)
+            const remaining = route.remainingMs
+            this.options.onPending(remaining ? { ...route, remainingMs: () => continuous() ? remaining() : 0 } : route)
           } } })
         if (!current()) { session?.dispose(); return }
-        if (!session) { this.paused = true; observeConnection(this.options.observe,'relay_notify','not_required',undefined,{cause:'credential_missing',recovery:'wait_identity'}); return }
+        if (!session) { this.abort = undefined; this.paused = true; observeConnection(this.options.observe,'relay_notify','not_required',undefined,{cause:'credential_missing',recovery:'wait_identity'}); return }
         this.session = session
+        this.continuous = session.recheck ? continuous : undefined
         const connectedAt = performance.now()
         void session.closed.then(code => {
-          if (this.session === session) this.session = undefined
+          if (this.session !== session) return
+          this.session = undefined
           if (!current() || this.paused) return
+          this.abort = undefined
           this.options.onRegistrationState?.(false)
           // An authenticated rollback is cached, not permanent. Re-negotiate
           // infrequently so enabling events does not require a DSH restart.
@@ -289,6 +347,7 @@ export class RelayNotificationStandby {
         })
       } catch (error) {
         if (!current()) return
+        this.abort = undefined
         this.options.onRegistrationState?.(false)
         if(error instanceof ServiceAccessFailure||error instanceof ServiceAccessHint){
           this.options.provider.serviceAccess?.()?.observe(error)

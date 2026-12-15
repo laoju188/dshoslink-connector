@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { computerUsePrompt, phoneConsent } from './computer-use-question.js'
 import type {
   PairingV1HttpRequest,
   PairingV1HttpResponse,
@@ -82,6 +83,7 @@ export interface DshQuestionApiProxy {
 }
 
 interface PendingQuestionRequest extends SessionQuestionRequest {
+  readonly consentId?: 'cua-app-access' | 'cua-system-input'
   readonly sessionId: string
 }
 
@@ -392,6 +394,8 @@ export class SessionQuestionMonitor implements SessionQuestionSource {
       return 'conflict'
     }
     if (answers !== undefined && !answersMatch(answers, pending)) return 'invalid'
+    // Never translate skipping, custom text, cancellation or a remembered decision into consent.
+    if (pending.consentId && (!answers || answers[0]?.selected.length !== 1 || answers[0].custom !== undefined)) return 'invalid'
     this.inFlight.add(questionRpcId)
     try {
       const response = answers === undefined
@@ -415,7 +419,10 @@ export class SessionQuestionMonitor implements SessionQuestionSource {
             value: {
               sessionId,
               answer: {
-                answers: answers.map(answer => ({
+                answers: pending.consentId ? [{
+                  id: pending.consentId,
+                  selected: [answers[0]?.selected[0] === '仅本会话允许' ? 'Allow for this session' : 'Deny'],
+                }] : answers.map(answer => ({
                   id: answer.id,
                   selected: [...answer.selected],
                   ...(answer.custom === undefined ? {} : { custom: answer.custom }),
@@ -425,6 +432,7 @@ export class SessionQuestionMonitor implements SessionQuestionSource {
           },
         }
       const receipt = exactReceipt(await active.api.respond(response))
+      if (this.active !== active || this.pending.get(questionRpcId) !== pending) return 'conflict'
       if (receipt === 'accepted') {
         this.pending.delete(questionRpcId)
         this.notifyChanged(sessionId)
@@ -439,7 +447,7 @@ export class SessionQuestionMonitor implements SessionQuestionSource {
     } catch {
       return 'unavailable'
     } finally {
-      this.inFlight.delete(questionRpcId)
+      if (this.active === active) this.inFlight.delete(questionRpcId)
     }
   }
 
@@ -486,9 +494,19 @@ export class SessionQuestionMonitor implements SessionQuestionSource {
         || payload.questions.length > MAX_SESSION_QUESTIONS_PER_REQUEST) {
         throw new Error('Invalid DSH question request')
       }
+      const consent = computerUsePrompt(payload.questions)
+      if (consent === null) {
+        const stale = this.pending.get(value.rpcId)
+        if (stale && this.pending.delete(value.rpcId)) this.notifyChanged(stale.sessionId)
+        return
+      }
       const questions: SessionQuestionItem[] = []
       const ids = new Set<string>()
-      for (const rawQuestion of payload.questions) {
+      if (consent) {
+        const current = this.pending.get(value.rpcId)
+        questions.push(phoneConsent(consent, current?.consentId ? current.questions[0]?.id : undefined))
+      }
+      for (const rawQuestion of consent ? [] : payload.questions) {
         const question = parseQuestion(rawQuestion)
         if (question === undefined || ids.has(question.id)) {
           throw new Error('Invalid DSH question request')
@@ -499,6 +517,7 @@ export class SessionQuestionMonitor implements SessionQuestionSource {
       const pending: PendingQuestionRequest = Object.freeze({
         sessionId: payload.sessionId,
         questionRpcId: value.rpcId,
+        ...(consent ? { consentId: consent.kind === 'application' ? 'cua-app-access' as const : 'cua-system-input' as const } : {}),
         questions: Object.freeze(questions),
       })
       const existing = this.pending.get(value.rpcId)

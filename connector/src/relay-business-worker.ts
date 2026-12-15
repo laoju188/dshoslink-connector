@@ -51,6 +51,7 @@ export interface RelayBusinessWorkerOptions extends SessionRequestRouterDependen
 }
 
 export interface RelayBusinessWorkerController {
+  recheckNotifications?(): void
   start(): void
   stop(): Promise<void>
 }
@@ -123,6 +124,8 @@ export class RelayBusinessWorker implements RelayBusinessWorkerController {
       throw new Error('Relay business worker configuration failed')
     }
   }
+
+  recheckNotifications(): void { this.standby?.recheck() }
 
   start(): void {
     if (!this.stopped) return

@@ -1,10 +1,12 @@
 # Windows 安装与配对
 
-本说明适用于从 npm 安装的 DSHOS Link 连接器 **0.3.2**。先在 Windows 上安装并打开一次官方 DeepSeek Harness 桌面端，再准备 Node.js 22.19 及以上的 22.x 版本，或 Node.js 24 及以上版本。[DSH 桌面端兼容说明](dsh-desktop-compatibility.md)
+本说明适用于从 npm 安装的 DSHOS Link 连接器 **0.3.3**。先在 Windows 上安装并打开一次官方 DeepSeek Harness 桌面端，再准备 Node.js 22.19 及以上的 22.x 版本，或 Node.js 24 及以上版本。[DSH 桌面端兼容说明](dsh-desktop-compatibility.md)
+
+**先核对桌面版本。** DSH 0.3.0-rc.1 和 0.3.0-rc.2 需要连接器 0.3.3 和对应余额组件。DSH 0.2.2-rc.5 可继续配合 0.3.2，也可升级至 0.3.3。先运行 `npm view @dshos-link/connector dist-tags.latest` 确认正式版已匹配宿主。如果尚未提供，请保留可用组合。
 
 ## 首次安装
 
-手机端请在华为应用市场安装或更新 [DSHOS Link](https://dshoslink.cn/open)。配合插件 0.3.2，鸿蒙 1.2.1 可阅读长建议，1.2.2 增加[自动审查入口](../../README.md#如何在手机上使用)。[查看用法](experts-and-next-reply.md)
+手机端请在华为应用市场安装或更新 [DSHOS Link](https://dshoslink.cn/open)。配合插件 0.3.3，鸿蒙 1.2.1 可阅读长建议，1.2.2 增加[自动审查入口](../../README.md#如何在手机上使用)。[查看用法](experts-and-next-reply.md)
 
 完全退出 DSH 后，在 PowerShell 运行以下命令，再用原桌面入口打开 DSH。
 
@@ -28,15 +30,17 @@ npx --yes @dshos-link/connector@latest install
 
 ## 升级已有连接器
 
+**旧插件页空白、卡在检查或误报已是最新时**，先保存工作，确认没有正在运行的任务，从托盘完全退出 DSH。原来通过 npm 安装时，运行下文的升级命令。使用本地文件安装时，沿用本地安装流程。失败后先核对实际运行版本，按原来源和匹配的 DSH 版本恢复完整包。保留原包、升级记录、配对与会话，避免手动覆盖目录或重复点击。
+
 先保存工作并完全退出 DSH。在 PowerShell 运行以下命令，再重新打开 DSH。
 
 ```powershell
 npx --yes @dshos-link/connector@latest upgrade
 ```
 
-如果已将 DSH 升到 `0.2.2-rc.5`，连接器仍是旧版，请用上述命令一起更新连接器和对应的余额组件。重新打开 DSH 后，在「插件 → DSHOS Link」确认版本，再从手机打开原会话。原绑定可以继续使用。
+重开 DSH 后核对插件版本、升级助手、余额与原会话。
 
-0.2.21 修复了页面内更新失败时可能移除连接器、导致「DSHOS Link」设置页空白的问题。若当前是 0.2.20/助手 0.1.6，**不要使用页面内更新**，请完全退出 DSH 后用上面的 `upgrade` 命令更新到 0.3.2。安装后助手为 0.1.7，后续页面内更新才使用修复后的回滚逻辑。
+使用 0.2.20 和助手 0.1.6 时请避免页面内更新，按上述命令升级。0.3.3 配套助手为 0.1.8。
 
 安装期间无需更新 pnpm 等工具。若安装进程意外退出，连接器会先恢复并核对原配置；符合安全恢复条件时会自动重试一次。
 

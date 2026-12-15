@@ -19,8 +19,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $ConnectorPackageName = '@dshos-link/connector'
-$ConnectorVersion = '0.3.2'
-$PreviousConnectorVersions = @('0.3.1', '0.3.0', '0.2.22', '0.2.21', '0.2.20', '0.2.19', '0.2.16', '0.2.15', '0.2.14', '0.2.13', '0.2.12', '0.2.11', '0.2.10', '0.2.9', '0.2.8', '0.2.7', '0.2.6', '0.2.5', '0.2.4', '0.2.3', '0.2.2', '0.2.1', '0.2.0', '0.1.19', '0.1.18', '0.1.17', '0.1.16', '0.1.15', '0.1.14', '0.1.13', '0.1.12', '0.1.11', '0.1.10', '0.1.9', '0.1.8', '0.1.7', '0.1.6', '0.1.5', '0.1.4', '0.1.3', '0.1.2', '0.1.1', '0.1.0')
+$ConnectorVersion = '0.3.3'
+$PreviousConnectorVersions = @('0.3.2', '0.3.1', '0.3.0', '0.2.22', '0.2.21', '0.2.20', '0.2.19', '0.2.16', '0.2.15', '0.2.14', '0.2.13', '0.2.12', '0.2.11', '0.2.10', '0.2.9', '0.2.8', '0.2.7', '0.2.6', '0.2.5', '0.2.4', '0.2.3', '0.2.2', '0.2.1', '0.2.0', '0.1.19', '0.1.18', '0.1.17', '0.1.16', '0.1.15', '0.1.14', '0.1.13', '0.1.12', '0.1.11', '0.1.10', '0.1.9', '0.1.8', '0.1.7', '0.1.6', '0.1.5', '0.1.4', '0.1.3', '0.1.2', '0.1.1', '0.1.0')
 $RequiredDshVersion = '0.1.1-rc.2'
 $RequiredPnpmVersion = '11.7.0'
 $ConnectorEnvironment = [ordered]@{
@@ -1008,7 +1008,8 @@ function Set-DshosProcessEnvironment {
     throw '后台尚未绑定原 DSH 数据目录，请先升级连接器；不会改用默认空目录。'
   }
   foreach ($name in $LegacyConnectorEnvironmentNames) {
-    [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    # A null PowerShell string can bind as an empty string on newer .NET.
+    [Environment]::SetEnvironmentVariable($name, [NullString]::Value, 'Process')
   }
   $values = [ordered]@{
     DSH_HOME = [string]$Configuration.dshHome
@@ -1618,7 +1619,7 @@ function Invoke-DshosConnectorManager {
       throw $originalException
     }
   } finally {
-    [Environment]::SetEnvironmentVariable('DSH_HOME', $previousDshHome, 'Process')
+    $env:DSH_HOME = $previousDshHome
     if ($null -ne $managerMutex) {
       Exit-DshosManagerMutex $managerMutex
     }

@@ -359,3 +359,71 @@ test('cold query matches only the original paired owner and exact session instan
   f.session.header.createdAt++
   assert.equal(await query(), 'unknown')
 })
+
+async function observedFixture(t, version) {
+  const f = await storedFixture(t)
+  await writeFile(join(f.directory, 'package.json'), JSON.stringify({name: '@deepseek-ai/dsh-desktop-host', version}))
+  const row = { registered: true, error: false, stateVersion: 2, seq: 9 }
+  const projections = { asOfSeq: 10, meta: { permissions: row }, values: {permissions: { currentValue: 'read-only' }} }
+  const lease = { source: 'prepared', header: f.session.header, projections, cursor: 10,
+    [Symbol.dispose]() { f.releases++ } }
+  Object.assign(f, {lease, projections, row, releases: 0})
+  f.services.sessionQuery = { async observeSession(id, options) {
+    assert.equal(id, 'a')
+    assert.equal(options.signal, f.abort.signal)
+    f.inspections++
+    await f.beforeReturn?.()
+    return lease
+  }}
+  f.services.permissionPresets = {resolve(name) {
+    assert.equal(name, projections.values.permissions.currentValue)
+    return {sandbox: f.sandbox, approval: f.approval}
+  }}
+  return f
+}
+
+for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) test(`${version} stored observations use the host permission view and always release without granting control`, async t => {
+  const f = await observedFixture(t, version)
+  for (const [preset, sandbox, approval, mode] of [
+    ['read-only', 'read-only', 'ask', 'manual'], ['workspace-write', 'workspace-write', 'ask', 'manual'],
+    ['read-only', 'workspace-write', 'ask', 'other'], ['read-only', 'read-only', 'never', 'other'],
+    ['custom', 'read-only', 'ask', 'other'], ['auto', 'read-only', 'ask', 'other'],
+  ]) {
+    f.projections.values.permissions.currentValue = preset
+    Object.assign(f, {sandbox, approval})
+    const res = await f.send()
+    assert.equal(res.status, 200)
+    const body = JSON.parse(res.body)
+    assert.equal(body.mode, mode)
+    assert.equal(body.available, false)
+    assert.equal(body.confirmation, undefined)
+    assert.equal(f.inspections, f.releases)
+    const count = f.inspections
+    const denied = await f.send({action:'set',target:'manual',operationId:randomUUID(),revision:body.revision})
+    assert.equal(denied.status,403)
+    assert.equal(count,f.inspections)
+  }
+})
+for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) test(`${version} stored permission projections fail closed when absent, stale or uncertain`, async t => {
+  const f = await observedFixture(t, version)
+  for (const modify of [() => { f.row.error = true }, () => { f.row.error = false; f.row.registered = false },
+    () => { f.row.registered = true; f.projections.asOfSeq-- }, () => { f.projections.asOfSeq++; delete f.projections.values.permissions }]) {
+    modify()
+    const res = await f.send()
+    assert.equal(res.status, 200)
+    assert.equal(JSON.parse(res.body).mode, 'unknown')
+    assert.equal(f.inspections, f.releases)
+  }
+})
+for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) test(`${version} rejects a live transition, changed directory and cancellation while awaiting the observation`, async t => {
+  const f = await observedFixture(t, version)
+  f.lease.source = 'live'
+  assert.equal((await f.send()).status,403)
+  f.lease.source = 'prepared'
+  f.beforeReturn = () => { f.work.path += '-changed' }
+  assert.equal((await f.send()).status,403)
+  f.work.path=f.directory
+  f.beforeReturn = () => { f.abort.abort() }
+  assert.equal((await f.send()).status,401)
+  assert.equal(f.releases,3)
+})

@@ -54,6 +54,8 @@ export function UpgradeProgress({ remote }) {
     {!busy && <button onClick={() => setHidden(true)}>关闭</button>}
   </aside>;
 }
+// The DSH client checks direct service reads before activating nested subscriptions.
+export const inject = ['remote', 'slots'];
 export async function apply(ctx) {
   const dispose = await ctx.remote.$mount(TYPERT_REMOTE);
   const fiber = ctx.inject(['remote.dshosUpgrade','slots'], injected => {

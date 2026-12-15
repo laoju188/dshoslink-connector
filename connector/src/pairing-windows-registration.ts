@@ -1,3 +1,4 @@
+import { supportsGuardedSessions } from './connector-metadata.js'
 import { readHostAudio } from './session-audio-host.js'
 import { openHostVideo } from './session-video-host.js'
 import { GIF_MAX_BYTES } from './session-media-contract.js'
@@ -524,7 +525,7 @@ export async function registerWindowsPairingRuntime(
   const options = readWindowsPairingControlRegistrationOptions(ctx.baseUrl, env)
   if (options === undefined) return undefined
   const diagnostics = createPairingDiagnostics(options.rootDirectory, env)
-  if (readRuntimeDshVersion() === '0.2.2-rc.5') registerAutoReview(ctx)
+  if (supportsGuardedSessions(readRuntimeDshVersion())) registerAutoReview(ctx)
   const authenticationObservations=new AuthenticationObservations(()=>performance.now(),()=>JSON.stringify(controller.currentRuntime()?.runtime.currentBinding()??null))
   await diagnostics.ready
   new PairingDiagnosticsRemote(ctx, diagnostics)
@@ -628,7 +629,7 @@ export async function registerWindowsPairingRuntime(
   new CloudPairingRemote(ctx,cloudHost)
   ctx.effect(()=>()=>cloudHost.dispose(),'dshos-link-cloud-pairing')
   const hostVersion = readRuntimeDshVersion()
-  const supportsTaskHost = hostVersion === '0.2.2-rc.5'
+  const supportsTaskHost = supportsGuardedSessions(hostVersion)
   const supportsFeatureHost = hostVersion === '0.2.2-rc.3' || supportsTaskHost
   // Protect files the previous connector left open at the old receipt limit
   // even if the new plugin is restarted before a settings screen is opened.

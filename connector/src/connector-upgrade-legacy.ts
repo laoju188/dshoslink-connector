@@ -54,6 +54,23 @@ export const KNOWN_LEGACY_HELPERS: Readonly<Record<string, readonly Readonly<Rec
     "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
     "THIRD_PARTY_NOTICES.md": "d7d260e63f348bfd637c0fad62973db89bacde25864772a7b951ace1a1178e05"
   }],
+  "0.1.7": [{
+    "package.json": "8651e8122bbcd414d76b37782baf8817fd9bc67ed4aa14f904e6714ebf437bcf",
+    "cordis.patch.yml": "651e8bebac518a651547a025f3da5739c5ac641ebb64e5887aa8af1064648c7d",
+    "index.js": "87214f00bee65c957419fd260a4059917a973ab80b63d64178c728c712168368",
+    "typert.js": "ceb5975b6cecda70a8b841af3a6ce92184bba84fabc2efdf892b1b6a29c306f3",
+    "client.js": "60b824bee1906b739937851932f3d70d3a62d9b6195f7305ba7b8c2ea1ac0660",
+    "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
+    "THIRD_PARTY_NOTICES.md": "d368cf4937b0ff9fc3073629846b831923b4e7e652dc9ecb479ae7dbfd28206a"
+  }, {
+    "package.json": "8651e8122bbcd414d76b37782baf8817fd9bc67ed4aa14f904e6714ebf437bcf",
+    "cordis.patch.yml": "651e8bebac518a651547a025f3da5739c5ac641ebb64e5887aa8af1064648c7d",
+    "index.js": "87214f00bee65c957419fd260a4059917a973ab80b63d64178c728c712168368",
+    "typert.js": "73b39ea34394e024c5ce963aa08cc4cbef79b6b9ef64c9b4916efb3d2ddac8e1",
+    "client.js": "6986dfd167706be5de948e809987b8966782a3da8dc9e9f64eb9a0f145596a43",
+    "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
+    "THIRD_PARTY_NOTICES.md": "d368cf4937b0ff9fc3073629846b831923b4e7e652dc9ecb479ae7dbfd28206a"
+  }],
   "0.1.6": [{
     "package.json": "b13e4102c87523416519a2f08609a7efb2a08f94ad56b312a0cc9fcffa90f24a",
     "cordis.patch.yml": "651e8bebac518a651547a025f3da5739c5ac641ebb64e5887aa8af1064648c7d",

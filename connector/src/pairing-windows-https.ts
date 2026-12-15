@@ -320,7 +320,16 @@ export async function startWindowsPairingHttpsRuntime(
     get baseUrl(){return `https://${listeners!.hosts()[0]??options.host}:${options.port}`},
     bootstrapPort: options.bootstrapPort,
     get bootstrapBaseUrl(){return `http://${listeners!.hosts()[0]??options.host}:${options.bootstrapPort}`},
-    refreshHosts:(hosts:readonly string[])=>listeners!.refresh(hosts),
+    refreshHosts: async (hosts: readonly string[]) => {
+      const previous = listeners!.hosts()
+      try { await listeners!.refresh(hosts) }
+      finally {
+        const next = listeners!.hosts()
+        if (previous.length !== next.length || previous.some((host, i) => host !== next[i])) {
+          relayBusinessWorker?.recheckNotifications?.()
+        }
+      }
+    },
     runtime,
     readDesktopArtifact: desktopArtifactRead ? (body: string, signal?: AbortSignal) =>
       desktopArtifactRead!.handleDesktop(body, () => runtime.currentBinding(), signal) : undefined,

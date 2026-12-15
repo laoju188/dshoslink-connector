@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtemp, readFile, symlink, writeFile, mkdir } from 'node:fs/promises'
@@ -6,12 +7,15 @@ import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { buildProvider } from './build.mjs'
 
-assert.ok(process.env.DSH_BALANCE_TEST_PACKAGE, 'Set DSH_BALANCE_TEST_PACKAGE to the official DSH 0.2.2-rc.2, 0.2.2-rc.3 or 0.2.2-rc.5 provider directory')
+assert.ok(process.env.DSH_BALANCE_TEST_PACKAGE, 'Set DSH_BALANCE_TEST_PACKAGE to the exact provider directory')
 const official = resolve(process.env.DSH_BALANCE_TEST_PACKAGE)
 const version = JSON.parse(await readFile(join(official, 'package.json'), 'utf8')).version
-assert.ok(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5'].includes(version), 'Expected an exact supported rc.2, rc.3 or rc.5 provider')
+assert.ok(['0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2'].includes(version))
 const upstreamRequire = createRequire(join(official, 'package.json'))
 const { Context } = await import(pathToFileURL(upstreamRequire.resolve('@deepseek-ai/cordis')).href)
+const Auth = ['0.3.0-rc.1', '0.3.0-rc.2'].includes(version)
+  ? (await import(pathToFileURL(upstreamRequire.resolve('@deepseek-ai/dsh-deepseek-auth')).href)).DeepSeekAuth
+  : undefined
 const validationRoot = resolve(process.env.DSH_BALANCE_TEST_OUTPUT ?? tmpdir())
 await mkdir(validationRoot, { recursive: true })
 const sandbox = await mkdtemp(join(validationRoot, 'provider-tests-'))
@@ -36,11 +40,12 @@ async function fixture(name, mutation) {
   return { core: await import(pathToFileURL(join(output, 'lib/index.js')).href),
     plugin: await import(pathToFileURL(join(output, 'api-key.mjs')).href), output }
 }
-function context(core, resolveKey = async () => ({ value: 'synthetic-test-key' })) {
+async function context(core, resolveKey = async () => ({ value: 'synthetic-test-key' })) {
   const ctx = new Context()
   let registrations = 0
   ctx.provide('launchEnvironment', { get: () => undefined, getFrom: () => undefined })
   ctx.provide('credentials', { resolve: resolveKey })
+  if (Auth) await ctx.plugin(Auth).await()
   ctx.provide('llm', { registerConfigurableProviders() {}, registerAdapter(routes, adapter) {
     assert.ok(adapter instanceof core.DeepSeekAdapter)
     registrations++
@@ -57,8 +62,12 @@ test(`${version} core build is reproducible, preserves exports and rejects chang
   }
   const original = (await readFile(join(official, 'lib/index.js'), 'utf8')).replaceAll('\r\n', '\n')
   const patched = await readFile(join(a, 'lib/index.js'), 'utf8')
+  const registration = Auth
+    ? /\tregisterBalanceProvider\(ctx, provider, \{\n[\s\S]*?\n    \}\);\n/
+    : '\tregisterBalanceProvider(ctx, provider, dependencies);\n'
+  if (Auth) assert.ok(patched.includes('dependencies.resolveAuth(connection, "https://api.deepseek.com/user/balance")'))
   assert.equal(patched.replace('import { registerBalanceProvider } from "./balance-provider.js";\n', '')
-    .replace('\tregisterBalanceProvider(ctx, provider, dependencies);\n', ''), original)
+    .replace(registration, ''), original)
   await assert.rejects(buildProvider(official, a))
   const altered = join(sandbox, 'altered')
   await mkdir(join(altered, 'lib'), { recursive: true })
@@ -69,7 +78,7 @@ test(`${version} core build is reproducible, preserves exports and rejects chang
 
 test(`real ${version} API-key plugin and Cordis retain the adapter and expose normalized balance`, async () => {
   const { core, plugin } = await fixture('api-key')
-  const { ctx, registrations } = context(core)
+  const { ctx, registrations } = await context(core)
   const prior = globalThis.fetch
   let requests = 0
   globalThis.fetch = async (url, init) => {
@@ -93,7 +102,7 @@ test(`real ${version} API-key plugin and Cordis retain the adapter and expose no
 
 test('account provider does not expose API-key balance or resolve its account credential', async () => {
   const { core } = await fixture('account')
-  const { ctx, registrations } = context(core)
+  const { ctx, registrations } = await context(core)
   let credentials = 0
   try {
     const fiber = ctx.plugin({ apply(child) { core.registerDeepSeekProvider(child, 'deepseek-account', {
@@ -111,7 +120,7 @@ test('account provider does not expose API-key balance or resolve its account cr
 test('rc.2 keeps missing credentials and nonofficial endpoints separate from a zero balance', async () => {
   const { core, plugin } = await fixture('unavailable')
   for (const [config, expected] of [[{}, 'not_configured'], [{ baseURL: 'https://custom.invalid' }, 'unsupported']]) {
-    const { ctx } = context(core, async () => undefined)
+    const { ctx } = await context(core, async () => undefined)
     const prior = globalThis.fetch
     let requests = 0
     globalThis.fetch = async () => { requests++; throw Error('Unexpected request') }
@@ -132,7 +141,7 @@ test('valid stale responses are rejected across rc.2 configuration and volatile 
     for (const stage of stages) {
       await t.test(variant + '/' + stage, async () => {
         const config = { apiKeyEnv: 'INITIAL_KEY' }
-        const { ctx } = context(core, async () => {
+        const { ctx } = await context(core, async () => {
           if (stage === 'credential') config.apiKeyEnv = 'CHANGED_KEY'
           return { value: 'synthetic-test-key' }
         })

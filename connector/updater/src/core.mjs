@@ -18,6 +18,17 @@ export class UpgradeCoordinator {
   constructor(io) { this.io = io; this.pending = null; this.job = io.read(); }
   snapshot() { return snapshotOf(this.job); }
   async reconcile() {
+    // An offline install can supersede the last in-app success. Keep the journal intact.
+    if (!this.pending && this.job?.phase === 'succeeded') {
+      const last = this.job;
+      const current = await this.io.current();
+      if (this.pending || this.job !== last) return this.snapshot();
+      if (current.exists && current.active && stable(current.version)
+        && current.loadedVersion === current.version && current.version !== last.targetVersion) {
+        return snapshotOf(null);
+      }
+      return this.snapshot();
+    }
     if (this.pending || !this.job || ![...BUSY, 'restart-required', 'interrupted'].includes(this.job.phase)) return this.snapshot();
     const ownedJob = this.job;
     // A completed install response is not retained by PluginManager. Never replay an unknown write on startup.

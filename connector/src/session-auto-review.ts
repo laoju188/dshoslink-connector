@@ -1,3 +1,4 @@
+import { isDsh030Host, supportsGuardedSessions } from './connector-metadata.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Context } from '@deepseek-ai/cordis'
@@ -252,6 +253,39 @@ interface LiveSession {
   requestHeader?(): { config: { model: string; provider: string } } | undefined
 }
 
+interface StoredObservation {
+  source: string
+  header?: LiveSession['header']
+  cursor: number
+  projections?: {
+    asOfSeq: number
+    meta?: { permissions?: { registered: boolean; error: boolean; stateVersion: number; seq: number } }
+    values?: { permissions?: { currentValue: string } }
+  }
+  [Symbol.dispose](): void
+}
+
+// In rc.1 only the effective permission selection is a public projection.
+// Resolve its configured policies through the same host. A stored session
+// cannot supply a live model, a confirmation or a mode change.
+function observedPolicy(ctx: Context, observed: StoredObservation, instance: string): PassiveStatus {
+  const view = observed.projections
+  const meta = view?.meta?.permissions
+  const preset = view?.values?.permissions?.currentValue
+  let mode: PassiveStatus['mode'] = 'unknown'
+  if (Number.isSafeInteger(observed.cursor) && view?.asOfSeq === observed.cursor &&
+      meta?.registered === true && meta.error === false && meta.stateVersion === 2 &&
+      Number.isSafeInteger(meta.seq) && meta.seq <= observed.cursor && typeof preset === 'string' && preset) {
+    if (preset === 'read-only' || preset === 'workspace-write') {
+      const service = ctx.get('permissionPresets') as { resolve?(name: string): { sandbox: string; approval: string } } | undefined
+      const spec = service?.resolve?.(preset)
+      if (spec?.sandbox && spec.approval) mode = spec.sandbox === preset && spec.approval === 'ask' ? 'manual' : 'other'
+    } else mode = 'other'
+  }
+  return { instance, mode, reason: mode === 'other' ? 'conflict' : 'unavailable',
+    revision: hash(['observed', instance, observed.cursor, mode]) }
+}
+
 export function createAutoReviewStatusSource(ctx: Context): AutoReviewStatusSource {
   function workspace(sessionId: string) {
     const registry = ctx.get('workspaceRegistry') as { list(): readonly { id: string; path?: string; sessionIds: readonly string[] }[];
@@ -282,7 +316,7 @@ export function createAutoReviewStatusSource(ctx: Context): AutoReviewStatusSour
     const selection = agent?.session === session ? agent.model.current() : undefined
     const validRoute = !!selection && [selection.provider, selection.model].every(value =>
       typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\p{Cc}]/u.test(value))
-    const supported = readRuntimeDshVersion() === '0.2.2-rc.5'
+    const supported = supportsGuardedSessions(readRuntimeDshVersion())
     const ready = supported && mode === 'manual' && validRoute && !!guard?.ready
     const facts = [instance, preset, sandbox, approval, selection?.provider, selection?.model]
     // An owned grant already checks the permission/model event generation.
@@ -302,12 +336,14 @@ export function createAutoReviewStatusSource(ctx: Context): AutoReviewStatusSour
   }
   source.inspectStored = async (sessionId, signal) => {
     const owner = workspace(sessionId)
-    if (!owner?.path || readRuntimeDshVersion() !== '0.2.2-rc.5') return
+    const version = readRuntimeDshVersion()
+    if (!owner?.path || !supportsGuardedSessions(version)) return
     const query = ctx.get('sessionQuery') as {
+      observeSession?(id: string, options: { signal: AbortSignal | undefined }): Promise<StoredObservation>
       inspectSession?(id: string, read: (session: LiveSession) => PassiveStatus | undefined,
         signal?: AbortSignal): Promise<PassiveStatus | undefined>
     } | undefined
-    if (!query?.inspectSession) return
+    if (!query) return
     const { id, path } = owner
     const stillStored = () => {
       const current = workspace(sessionId)
@@ -315,12 +351,23 @@ export function createAutoReviewStatusSource(ctx: Context): AutoReviewStatusSour
       return !signal?.aborted && current?.id === id && current.path === path && !!store && !store.get(sessionId)
     }
     if (!stillStored()) return
-    // rc.5 lends a prepared Session only for this synchronous callback. Keep
-    // detached permission facts, never the session, an agent or an Auto grant.
     let snapshot: PassiveStatus | undefined
     try {
-      snapshot = await query.inspectSession(sessionId, session =>
-        session.header.cwd === path && stillStored() ? status(sessionId, id, session, false) : undefined, signal)
+      if (isDsh030Host(version)) {
+        if (!query.observeSession) return
+        const observed = await query.observeSession(sessionId, { signal })
+        try {
+          const header = observed.header
+          if (observed.source !== 'prepared' || !header || header.id !== sessionId || header.cwd !== path ||
+              header.origin === 'subagent' || !Number.isSafeInteger(header.createdAt) || !stillStored()) return
+          snapshot = observedPolicy(ctx, observed, hash([id, sessionId, header.createdAt]))
+        } finally { observed[Symbol.dispose]() }
+      } else {
+        // rc.5 lends a prepared Session only for this synchronous callback.
+        if (!query.inspectSession) return
+        snapshot = await query.inspectSession(sessionId, session =>
+          session.header.cwd === path && stillStored() ? status(sessionId, id, session, false) : undefined, signal)
+      }
     } catch (error) {
       if ((error as { code?: string })?.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return
       throw error

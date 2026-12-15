@@ -2,7 +2,7 @@
 $BalancePackageName = '@deepseek-ai/dsh-llm-deepseek'
 $BalancePackageVersion = '0.1.1-rc.2-dshoslink.1'
 $OfficialBalancePackageVersion = '0.1.1-rc.2'
-$ManagedBalancePackageVersions = @('0.1.1-rc.2-dshoslink.1', '0.1.5-rc.2-dshoslink.1', '0.1.6-alpha.1-dshoslink.1', '0.1.7-alpha.2-dshoslink.1', '0.1.7-rc.2-dshoslink.1', '0.2.0-rc.1-dshoslink.1', '0.2.0-rc.2-dshoslink.1', '0.2.1-rc.2-dshoslink.1', '0.2.1-rc.3-dshoslink.1', '0.2.1-rc.5-dshoslink.1', '0.2.2-rc.1-dshoslink.1', '0.2.2-rc.2-dshoslink.1', '0.2.2-rc.3-dshoslink.1', '0.2.2-rc.5-dshoslink.1')
+$ManagedBalancePackageVersions = @('0.1.1-rc.2-dshoslink.1', '0.1.5-rc.2-dshoslink.1', '0.1.6-alpha.1-dshoslink.1', '0.1.7-alpha.2-dshoslink.1', '0.1.7-rc.2-dshoslink.1', '0.2.0-rc.1-dshoslink.1', '0.2.0-rc.2-dshoslink.1', '0.2.1-rc.2-dshoslink.1', '0.2.1-rc.3-dshoslink.1', '0.2.1-rc.5-dshoslink.1', '0.2.2-rc.1-dshoslink.1', '0.2.2-rc.2-dshoslink.1', '0.2.2-rc.3-dshoslink.1', '0.2.2-rc.5-dshoslink.1', '0.3.0-rc.1-dshoslink.1', '0.3.0-rc.2-dshoslink.1')
 $BalancePayloadName = 'dshos-link-deepseek-provider.tgz'
 $BalanceHelperDirectory = $PSScriptRoot
 
@@ -90,7 +90,19 @@ function Set-DshosBalanceCompatibility {
       $script:BalancePackageVersion = '0.2.2-rc.5-dshoslink.1'
       $script:BalancePayloadName = 'dshos-link-deepseek-provider-022rc5.tgz'
     }
-    default { throw "当前 DSH 为 $DshVersion；此版本尚未适配。最新支持的 DSH 为 0.2.2-rc.5。" }
+    '0.3.0-rc.1' {
+      $script:SplitBalanceAuthVersion = '0.3.0-rc.1'
+      $script:OfficialBalancePackageVersion = '0.3.0-rc.1'
+      $script:BalancePackageVersion = '0.3.0-rc.1-dshoslink.1'
+      $script:BalancePayloadName = 'dshos-link-deepseek-provider-030rc1.tgz'
+    }
+    '0.3.0-rc.2' {
+      $script:SplitBalanceAuthVersion = '0.3.0-rc.2'
+      $script:OfficialBalancePackageVersion = '0.3.0-rc.2'
+      $script:BalancePackageVersion = '0.3.0-rc.2-dshoslink.1'
+      $script:BalancePayloadName = 'dshos-link-deepseek-provider-030rc2.tgz'
+    }
+    default { throw "当前 DSH 为 $DshVersion；此版本尚未适配。最新支持的 DSH 为 0.3.0-rc.2。" }
   }
 }
 
@@ -117,7 +129,11 @@ function Resume-DshosBalanceRecovery {
     # may already be partly upgraded, so they cannot supply the missing truth.
     throw '上次安装留下的旧恢复记录缺少原版本信息，无法安全自动恢复。请保持 DSH 关闭，并联系支持；不要删除恢复资料或反复重装。'
   }
-  if ($saved.schemaVersion -ne 2) { throw '安装恢复记录版本无法识别，已保留原资料。请保持 DSH 关闭，并联系支持。' }
+  if ($saved.schemaVersion -eq 2) {
+    # The dependency spec and uninstall ownership cannot prove what was installed.
+    throw '旧安装恢复记录缺少 API Key 组件的原安装状态。请保持 DSH 关闭，保留恢复资料并联系支持。'
+  }
+  if ($saved.schemaVersion -ne 3) { throw '安装恢复记录版本无法识别，已保留原资料。请保持 DSH 关闭，并联系支持。' }
   Restore-DshosBalanceTransaction $saved.transaction $DshCommand $ProfileName
 }
 
@@ -152,9 +168,11 @@ function Assert-DshosBalanceTransaction {
   }
   $original = $Transaction.originalProfile
   $versionPattern = '^(?:[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?$'
-  if ($original -isnot [pscustomobject] -or @($original.PSObject.Properties).Count -ne 3 -or
+  if ($original -isnot [pscustomobject] -or @($original.PSObject.Properties).Count -ne 4 -or
     $null -eq $original.PSObject.Properties['prior'] -or $null -eq $original.PSObject.Properties['version'] -or
     $null -eq $original.PSObject.Properties['connectorVersion'] -or
+    $null -eq $original.PSObject.Properties['authVersion'] -or
+    $original.authVersion -isnot [string] -or $original.authVersion -cnotmatch $versionPattern -or
     $original.prior -cnotin @('absent', 'official', 'managed') -or
     $original.version -isnot [string] -or $original.version -cnotmatch $versionPattern -or
     $original.connectorVersion -isnot [string] -or $original.connectorVersion -cnotmatch $versionPattern) {
@@ -241,7 +259,7 @@ function Write-DshosBalanceRecoveryIntent {
   param($Transaction, [string]$DshCommand, [string]$ProfileName)
   Assert-DshosBalanceTransaction $Transaction $ProfileName
   $guard = Join-Path $RuntimeRoot 'balance-recovery-required.json'
-  [ordered]@{ schemaVersion = 2; profile = $ProfileName; transaction = $Transaction } |
+  [ordered]@{ schemaVersion = 3; profile = $ProfileName; transaction = $Transaction } |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $guard -Encoding UTF8
 }
 
@@ -285,6 +303,10 @@ function Restore-DshosBalanceTransaction {
   # verify against the pre-mutation snapshot before removing the durable guard.
   $restored = Get-DshosBalanceProfile $DshCommand $ProfileName
   $original = $Transaction.originalProfile
+  if ((Get-DshosInstalledBalanceAuthVersion $Transaction.root) -cne $original.authVersion -or
+      (Get-DshosBalanceAuthPrior $Transaction.root $original.authVersion) -cne (Get-DshosBalanceAuthPrior $Transaction.backup $original.authVersion)) {
+    throw 'API Key 组件尚未恢复到安装前的状态。请保持 DSH 关闭，保留恢复资料，再运行同一条安装命令。'
+  }
   if ($restored.root -ine $Transaction.root -or $restored.prior -cne $original.prior -or
     [string]$restored.version -cne $original.version -or [string]$restored.connectorVersion -cne $original.connectorVersion) {
     throw '安装尚未完成，原版本仍未恢复。请保持 DSH 关闭，稍后再运行同一条安装命令，程序会先继续恢复。'
@@ -296,6 +318,26 @@ function Restore-DshosBalanceTransaction {
 # the integrated core. The official auth package itself is never modified.
 $SplitBalanceAuthPackageName = '@deepseek-ai/dsh-llm-deepseek-api-key'
 $SplitBalanceAuthVersion = ''
+
+# Read only the profile-local module metadata, never a parent installation.
+# Only a missing package entry means absent. A broken link, invalid metadata
+# or an unreadable package must not compare equal to a previously absent one.
+function Get-DshosInstalledBalanceAuthVersion {
+  param([string]$ProfileRoot)
+  $module = Join-Path (Join-Path $ProfileRoot 'node_modules') $SplitBalanceAuthPackageName
+  try {
+    try { [void][IO.File]::GetAttributes($module) }
+    catch [IO.DirectoryNotFoundException] { return '' }
+    catch [IO.FileNotFoundException] { return '' }
+    $json = [IO.File]::ReadAllText((Join-Path $module 'package.json'))
+    $metadata = $json | ConvertFrom-Json
+    if ($json -notmatch '^\s*\{' -or $metadata.name -isnot [string] -or $metadata.name -cne $SplitBalanceAuthPackageName -or
+        $metadata.version -isnot [string] -or $metadata.version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$') {
+      throw 'invalid package'
+    }
+    return $metadata.version
+  } catch { throw '无法核对 API Key 组件的安装状态。请保持 DSH 关闭，保留原资料并联系支持。' }
+}
 
 function Get-DshosBalanceAuthPrior {
   param([string]$ProfileRoot, [string]$ExpectedVersion = $SplitBalanceAuthVersion)
@@ -319,7 +361,7 @@ function Test-DshosBalanceSavedState {
 }
 
 function Install-DshosConnectorWithBalance {
-  param([string]$DshCommand, [string]$ProfileName, [string]$ConnectorTarget, [string]$ProviderTarget)
+  param([string]$DshCommand, [string]$ProfileName, [string]$ConnectorTarget, [string]$ProviderTarget, $Updater = $null)
   Resume-DshosBalanceRecovery $DshCommand $ProfileName
   $profile = Get-DshosBalanceProfile $DshCommand $ProfileName
   # pnpm can resolve the CLI 0.1.5-rc.1 fallback to rc.1; its provider code is
@@ -356,6 +398,11 @@ function Install-DshosConnectorWithBalance {
     }
   } elseif ($prior -eq 'managed') { throw '余额组件缺少恢复记录，已保留现有安装。' }
   if ($authPrior -ceq 'custom') { throw '当前 DSH 使用自定义 API Key 接入组件，已保留原配置，不能自动替换。' }
+  # authPrior describes uninstall ownership, not the graph before this upgrade.
+  $authVersion = Get-DshosInstalledBalanceAuthVersion $profile.root
+  if ($SplitBalanceAuthVersion -and (Get-DshosBalanceAuthPrior $profile.root $authVersion) -ceq 'custom') {
+    throw 'API Key 组件与依赖声明不符，已保留原配置。请保持 DSH 关闭并联系支持。'
+  }
   $backup = Join-Path $RuntimeRoot ('install-backups\' + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $backup -Force | Out-Null
   $files = @('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') | ForEach-Object {
@@ -364,16 +411,22 @@ function Install-DshosConnectorWithBalance {
     if ($existed) { Copy-Item -LiteralPath $path -Destination (Join-Path $backup $_) }
     [pscustomobject]@{ name = $_; existed = $existed }
   }
-  $originalProfile = [pscustomobject]@{ prior = [string]$profile.prior; version = [string]$profile.version; connectorVersion = [string]$profile.connectorVersion }
+  $originalProfile = [pscustomobject]@{ prior = [string]$profile.prior; version = [string]$profile.version; connectorVersion = [string]$profile.connectorVersion; authVersion = $authVersion }
   $transaction = [pscustomobject]@{ root = $profile.root; backup = $backup; files = $files; previousState = $previousState; originalProfile = $originalProfile }
   # Fail before changing dependencies if durable recovery intent cannot be saved.
   Write-DshosBalanceRecoveryIntent $transaction $DshCommand $ProfileName
   try {
     $targets = @('plugin', '--profile', $ProfileName, 'add', '--save-exact', $ConnectorTarget, $ProviderTarget)
     if ($OfficialBalancePackageVersion -ceq $SplitBalanceAuthVersion) { $targets += "$SplitBalanceAuthPackageName@$SplitBalanceAuthVersion" }
+    if ($Updater) { $targets += $Updater.path }
     Invoke-DshosPluginCommand $DshCommand $targets -ConnectorBundleChange install | Out-Host
+    if ($Updater) { Assert-DshosUpdaterFiles $profile.root $Updater.files $Updater.hash }
     $installed = Get-DshosBalanceProfile $DshCommand $ProfileName
     if ($installed.version -cne $BalancePackageVersion) { throw 'DSH 未加载预期的内置余额组件。' }
+    if ($SplitBalanceAuthVersion -and ((Get-DshosInstalledBalanceAuthVersion $profile.root) -cne $SplitBalanceAuthVersion -or
+        (Get-DshosBalanceAuthPrior $profile.root) -cne 'official')) {
+      throw 'DSH 未加载预期的 API Key 组件。'
+    }
     $savedState = [ordered]@{ schemaVersion = 1; profile = $ProfileName; root = $profile.root; prior = $prior }
     if ($null -ne $authPrior) { $savedState.schemaVersion = 2; $savedState.authPrior = $authPrior }
     $savedState | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding UTF8

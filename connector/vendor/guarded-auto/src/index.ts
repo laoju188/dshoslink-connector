@@ -131,6 +131,7 @@ interface ReviewSnapshot {
   readonly cwd: string
   /** Retained items in Session order, ending with the pending call. */
   readonly history: readonly HistoricalEntry[]
+  readonly unknownSource: boolean
   /** Mode-qualified scoped key and schema of the pending call. */
   readonly pending: { readonly key: string; readonly schema: HistoricalToolSchema }
 }
@@ -219,11 +220,29 @@ function isCheckpoint(source: MessageSource): boolean {
   return kind === 'compact-checkpoint'
 }
 
-/** Whether this message was durably attributed to the child's direct parent. */
-function isDirectParentInstruction(source: MessageSource, parentSession: string | undefined): boolean {
-  return parentSession !== undefined
-    && source.kind === 'agent-message'
-    && (source as { readonly senderSessionId?: unknown }).senderSessionId === parentSession
+// The supported desktop MessageSourceMaps plus context injected by built-in
+// plugins and Link. Recognition alone never gives a message instruction status.
+const knownSources = new Set([
+  'user', 'retry', 'agent-instructions', 'runtime-context', 'time-context', 'tmux-context',
+  'skill-catalog', 'skill-invocation', 'model-selection', 'tool-registry', 'ptc-mode',
+  'working-directory', 'action-cards', 'user-approval', 'user-question-reply', 'plan-mode',
+  'compact-checkpoint', 'session-reference', 'session-auto-resume', 'plugin-reference',
+  'timeline-priority', 'goal', 'tool-goal', 'schedule', 'tool-jobs', 'todo-reminder',
+  'repeat-tool-reminder', 'latest-reminder', 'cordis-host-runner', 'dsh-session-title-llm',
+  'cua-activity', 'cua-held-inputs', 'cua-inputs-released', 'team-message', 'subagent-settled',
+  'webhook', 'im', 'dshos-link-task',
+])
+
+function relaySender(source: MessageSource): string | undefined {
+  if (source.kind !== 'agent-message' || source.form !== 'relay') return
+  const id = source.senderSessionId
+  return typeof id === 'string' && id.trim().length > 0 ? id : undefined
+}
+
+/** Side conversations also record parentSession, without task delegation. */
+function isDirectParentInstruction(source: MessageSource, session: Session): boolean {
+  const { origin, parentSession } = session.header
+  return origin === 'subagent' && parentSession !== undefined && relaySender(source) === parentSession
 }
 
 interface CreationPrompts {
@@ -265,7 +284,7 @@ function textRole(
   prompts: CreationPrompts,
   session: Session,
 ): ReviewSourceRole {
-  if (seq === prompts.own || isDirectParentInstruction(source, session.header.parentSession)) {
+  if (seq === prompts.own || isDirectParentInstruction(source, session)) {
     return 'direct-parent-instruction'
   }
   if (prompts.all.has(seq)) return 'fact'
@@ -475,12 +494,15 @@ function snapshotAutoReview(
   }
   const visibleParentKeys = new Set<string>()
   let passedCurrentRoot = false
+  let unknownSource = false
   for (const seq of nodes) {
     // Surface nodes are event indexes produced by this Session's validated fold.
     // oxlint-disable-next-line typescript/no-non-null-assertion
     const event = events[seq]!
     if (event.type === 'user/message') {
       if (event.data.source.kind === 'tool') continue
+      const { source } = event.data
+      if (!knownSources.has(source.kind) && relaySender(source) === undefined) unknownSource = true
       if (isProjectInstruction(event.data.source)) {
         const content = event.data.content
         if (content.length > 0) {
@@ -571,6 +593,7 @@ function snapshotAutoReview(
     model: header.config.model,
     cwd,
     history,
+    unknownSource,
     pending,
   })
 }
@@ -674,7 +697,7 @@ async function classifyRisk(
   exec: ToolExecution,
   signal: AbortSignal,
   shown: ShownSchemas,
-): Promise<AutoReviewDecision> {
+): Promise<AutoReviewDecision | { decision: 'manual'; reason: string }> {
   const cwd = await ctx.workingDirectory.ensure(agent, signal)
   const snapshot = snapshotAutoReview(agent, exec, cwd, shown)
   shown.set(snapshot.pending.key, snapshot.pending.schema)
@@ -690,7 +713,13 @@ async function classifyRisk(
     purpose: 'auto-review',
     signal,
   })
-  return readDecision(ctx.llm.stream(options))
+  const review = await readDecision(ctx.llm.stream(options))
+  // An unfamiliar source remains a fact for the reviewer. Even a low-risk
+  // response cannot skip manual review. Native ask, deny and cancel still win.
+  if (snapshot.unknownSource && review.decision === 'allow') {
+    return { decision: 'manual', reason: '无法识别消息来源，请人工确认。' }
+  }
+  return review
 }
 
 /** Materialize the fixed model-facing final Auto denial plus optional UI detail. */

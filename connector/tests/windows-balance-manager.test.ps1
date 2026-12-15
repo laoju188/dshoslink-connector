@@ -18,6 +18,11 @@ $script:mode = 'absent'
 $script:authMode = 'absent'
 $authInspector = (Get-Item Function:Get-DshosBalanceAuthPrior).ScriptBlock
 $script:authActualVersion = ''
+function Get-DshosInstalledBalanceAuthVersion {
+  if ($script:authMode -ceq 'versioned') { return $script:authActualVersion }
+  if ($script:authMode -ceq 'official') { return $SplitBalanceAuthVersion }
+  return ''
+}
 $script:managedVersion = ''
 function Get-DshosBalanceAuthPrior {
   param([string]$ProfileRoot, [string]$ExpectedVersion = $SplitBalanceAuthVersion)
@@ -48,6 +53,7 @@ function Invoke-DshosPluginCommand {
     # of the product's new originalProfile verification fields.
     $intent = Get-Content -LiteralPath (Join-Path $RuntimeRoot 'balance-recovery-required.json') -Raw | ConvertFrom-Json
     $originalPackages = $script:recoveryPackages[$intent.transaction.backup]
+    $script:authMode = $originalPackages.authMode
     $script:mode = $originalPackages.prior
     $script:managedVersion = if ($script:mode -eq 'managed') { $originalPackages.version } else { '' }
     $script:fallbackVersion = if ($script:mode -ne 'managed' -and $originalPackages.version -cne $OfficialBalancePackageVersion) { $originalPackages.version } else { '' }
@@ -74,6 +80,7 @@ function Write-DshosBalanceRecoveryIntent {
   param($Transaction, [string]$DshCommand, [string]$ProfileName)
   if (-not $script:recoveryPackages.ContainsKey($Transaction.backup)) {
     $script:recoveryPackages[$Transaction.backup] = Get-DshosBalanceProfile $DshCommand $ProfileName
+    $script:recoveryPackages[$Transaction.backup] | Add-Member -NotePropertyName authMode -NotePropertyValue $script:authMode
   }
   & $intentWriter $Transaction $DshCommand $ProfileName
 }
@@ -300,7 +307,7 @@ foreach ($withBom in @($false, $true)) {
   Assert-Balance ($saved.description -ceq '中文配置' -and $saved.dependencies.fixture -ceq 'file:D:/插件/fixture') 'UTF-8 metadata or dependency path changed'
 }
 
-foreach ($splitVersion in @('0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3')) {
+foreach ($splitVersion in @('0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2')) {
 # rc.2 must install the real API-key entrypoint, and remember whether we added it.
 [IO.File]::WriteAllText((Join-Path $profileRoot 'package.json'), '{"dependencies":{}}')
 [IO.File]::WriteAllText((Join-Path $profileRoot 'pnpm-lock.yaml'), 'synthetic-rc2-lock')
@@ -349,7 +356,7 @@ $invalidState = [pscustomobject]@{schemaVersion=2;profile='web';root=$profileRoo
 Assert-Balance (-not (Test-DshosBalanceSavedState $invalidState 'web' $profileRoot)) 'invalid auxiliary ownership was accepted'
 
 # Advancing a recorded managed provider may update only its matching official auth entry.
-foreach ($upgrade in @(@{from='0.1.7-rc.2';to='0.2.0-rc.1'}, @{from='0.2.0-rc.1';to='0.2.0-rc.2'}, @{from='0.2.0-rc.2';to='0.2.1-rc.2'}, @{from='0.2.1-rc.2';to='0.2.1-rc.3'}, @{from='0.2.1-rc.3';to='0.2.1-rc.2'}, @{from='0.2.1-rc.3';to='0.2.1-rc.5'}, @{from='0.2.1-rc.5';to='0.2.1-rc.3'}, @{from='0.2.1-rc.5';to='0.2.2-rc.1'}, @{from='0.2.2-rc.1';to='0.2.1-rc.5'}, @{from='0.2.2-rc.1';to='0.2.2-rc.2'}, @{from='0.2.2-rc.2';to='0.2.2-rc.1'}, @{from='0.2.2-rc.2';to='0.2.2-rc.3'}, @{from='0.2.2-rc.3';to='0.2.2-rc.2'})) {
+foreach ($upgrade in @(@{from='0.1.7-rc.2';to='0.2.0-rc.1'}, @{from='0.2.0-rc.1';to='0.2.0-rc.2'}, @{from='0.2.0-rc.2';to='0.2.1-rc.2'}, @{from='0.2.1-rc.2';to='0.2.1-rc.3'}, @{from='0.2.1-rc.3';to='0.2.1-rc.2'}, @{from='0.2.1-rc.3';to='0.2.1-rc.5'}, @{from='0.2.1-rc.5';to='0.2.1-rc.3'}, @{from='0.2.1-rc.5';to='0.2.2-rc.1'}, @{from='0.2.2-rc.1';to='0.2.1-rc.5'}, @{from='0.2.2-rc.1';to='0.2.2-rc.2'}, @{from='0.2.2-rc.2';to='0.2.2-rc.1'}, @{from='0.2.2-rc.2';to='0.2.2-rc.3'}, @{from='0.2.2-rc.3';to='0.2.2-rc.2'}, @{from='0.2.2-rc.3';to='0.2.2-rc.5'}, @{from='0.2.2-rc.5';to='0.3.0-rc.1'}, @{from='0.3.0-rc.1';to='0.2.2-rc.5'}, @{from='0.3.0-rc.1';to='0.3.0-rc.2'}, @{from='0.3.0-rc.2';to='0.3.0-rc.1'})) {
 foreach ($authOriginal in @($upgrade.from, '0.1.7-rc.1', 'file:custom')) {
   Set-DshosBalanceCompatibility $upgrade.to
   $script:mode = 'managed'
@@ -374,7 +381,7 @@ foreach ($authOriginal in @($upgrade.from, '0.1.7-rc.1', 'file:custom')) {
 }
 }
 # The actual inspector accepts only the requested official version.
-foreach ($authVersion in @('0.1.7-rc.2','0.2.0-rc.1','0.2.0-rc.2','0.2.1-rc.2','0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3')) {
+foreach ($authVersion in @('0.1.7-rc.2','0.2.0-rc.1','0.2.0-rc.2','0.2.1-rc.2','0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2')) {
   [IO.File]::WriteAllText((Join-Path $profileRoot 'package.json'), (@{dependencies=@{$SplitBalanceAuthPackageName=$authVersion}} | ConvertTo-Json))
   Assert-Balance ((& $authInspector $profileRoot $authVersion) -ceq 'official') 'actual inspector rejected matching split auth'
   Assert-Balance ((& $authInspector $profileRoot '0.2.0-rc.3') -ceq 'custom') 'actual inspector accepted a different auth version'

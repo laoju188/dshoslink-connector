@@ -89,7 +89,7 @@ export class UpgradeRemote extends Service {
     super(ctx, 'dshosUpgrade'); this.coordinator = coordinator; this.helperVersion = UPGRADE_HELPER_VERSION;
     this.typertRemote = Object.freeze({ service: this, serviceKey: 'dshosUpgrade', namespace: 'dshosUpgrade' });
   }
-  async snapshot() { requireOwner(this.ctx); await this.coordinator.reconcile(); return this.coordinator.snapshot(); }
+  async snapshot() { requireOwner(this.ctx); return this.coordinator.reconcile(); }
   start() { requireOwner(this.ctx); return this.coordinator.start(); }
   recover() { requireOwner(this.ctx); return this.coordinator.recover(); }
 }

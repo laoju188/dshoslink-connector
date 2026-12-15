@@ -237,7 +237,9 @@ function projectModel(value: unknown): SessionModel {
     || !sameFields(
       Object.keys(value),
       ['id', 'name', ...(value.description === undefined ? [] : ['description']),
-        ...(value.reasoning === undefined ? [] : ['reasoning'])],
+        ...(value.reasoning === undefined ? [] : ['reasoning']),
+        // Presentation metadata from DSH 0.3.0 is intentionally not sent to phones.
+        ...(Object.hasOwn(value, 'badge') ? ['badge'] : [])],
     )
     || !boundedString(value.id, MAX_ID_CHARS)
     || !boundedString(value.name, MAX_NAME_CHARS)
@@ -276,11 +278,11 @@ function projectGroup(value: unknown, selectedModel?: string): SessionModelGroup
   }
   const models = items.slice(0,MAX_MODELS_PER_GROUP).map((item: unknown) => {
     const model = projectModel(item)
-    // Official 2026-10-17 release keeps the deepseek-flash API id. Only expand the
+    // Official 2026-12-14 release keeps the deepseek-flash API id. Only expand the
     // known abbreviated default label; preserve custom, explicit and future names.
     if ((value.id === 'deepseek-official' || value.id === 'deepseek-account')
       && model.id === 'deepseek-flash' && model.name === 'DeepSeek-V4.1-Flash') {
-      return { ...model, name: 'V4.1-Flash-1017' }
+      return { ...model, name: 'V4.1-Flash-1214' }
     }
     return model
   })

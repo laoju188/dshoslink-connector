@@ -34,11 +34,150 @@ function Assert-DshosDesktopStopped {
   }
 }
 
+# DSH 0.3 checks all bundles during "plugin add". A previously enabled
+# 0.1.7 helper must move together with the connector, even if it never loaded.
+function Assert-DshosUpdaterFiles {
+  param([string]$Root, $Files, [string]$Hash)
+  $name = '@dshos-link/connector-updater'
+  $manifest = Get-Content -LiteralPath (Join-Path $Root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $spec = [string]$manifest.dependencies.$name
+  if ($manifest.dsh.profile.bundles -cnotcontains $name -or !$spec.StartsWith('file:')) {
+    throw '升级助手已停用或来源不明，已保留原设置。'
+  }
+  $archive = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $spec.Substring(5)))
+  if (!(Test-Path -LiteralPath $archive -PathType Leaf) -or
+      ((Get-Item -LiteralPath $archive -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      (Get-DshosFileSha256 $archive) -ine $Hash) { throw '升级助手原包缺失或校验不一致。' }
+  $directory = Join-Path $Root 'node_modules\@dshos-link\connector-updater'
+  $entries = @(Get-ChildItem -LiteralPath $directory -Force)
+  if ($entries.Count -ne 7 -or @($Files.PSObject.Properties).Count -ne 7 -or
+      ((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw '升级助手安装内容不完整。'
+  }
+  foreach ($item in $entries) {
+    $expected = $Files.PSObject.Properties[$item.Name]
+    if (!$expected -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-DshosFileSha256 $item.FullName) -ine $expected.Value) { throw '升级助手文件与归档不一致。' }
+  }
+}
+
+function Get-DshosUpdaterReplacement {
+  param([string]$Root, [string]$State)
+  $journal = Join-Path $State 'operation.json'
+  if (Test-Path -LiteralPath $journal) {
+    $item = Get-Item -LiteralPath $journal -Force
+    if ($item.Length -gt 131072 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '升级记录异常。' }
+    $job = Get-Content -LiteralPath $journal -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($job -is [array] -or $job.phase -cnotin @('succeeded','restored','failed') -or
+        $job.needsRecovery -isnot [bool] -or $job.needsRecovery) { throw '请先完成或恢复上次升级。' }
+    foreach ($key in 'previousVersion','targetVersion') {
+      $prop = $job.PSObject.Properties[$key]
+      if ($prop -and ($prop.Value -isnot [string] -or $prop.Value -notmatch '^(\d+\.\d+\.\d+)?$')) { throw '升级记录异常。' }
+    }
+  }
+  $manifest = Get-Content -LiteralPath (Join-Path $Root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  if (!$manifest.dependencies.PSObject.Properties['@dshos-link/connector-updater']) {
+    if ($manifest.dsh.profile.bundles -ccontains '@dshos-link/connector-updater' -or
+        (Test-Path -LiteralPath (Join-Path $Root 'node_modules\@dshos-link\connector-updater'))) {
+      throw '升级助手安装记录不一致。'
+    }
+    return
+  }
+  $base = $BalanceHelperDirectory
+  if (!(Test-Path -LiteralPath (Join-Path $base 'updater-payload.json'))) { $base = Join-Path $base '..\..\dist' }
+  $meta = Get-Content -LiteralPath (Join-Path $base 'updater-payload.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $source = Join-Path $base 'updater.tgz'
+  if ($meta.name -cne '@dshos-link/connector-updater' -or $meta.version -cne '0.1.8' -or
+      $meta.sha256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-DshosFileSha256 $source) -ine $meta.sha256) {
+    throw '内置升级助手校验失败。'
+  }
+  $spec = [string]$manifest.dependencies.'@dshos-link/connector-updater'
+  if (!$spec.StartsWith('file:')) { throw '无法核实旧升级助手来源。' }
+  $file = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $spec.Substring(5)))
+  if ([IO.Path]::GetExtension($file) -ine '.tgz' -or !(Test-Path -LiteralPath $file -PathType Leaf)) { throw '请先找回旧升级助手原包。' }
+  $old = Get-DshosFileSha256 $file
+  if ($old -ieq $meta.sha256) { Assert-DshosUpdaterFiles $Root $meta.installedFiles $old; return }
+  $known = $meta.previousArchives.PSObject.Properties[$old]
+  if (!$known) { throw '无法核实旧升级助手，已保留原安装。' }
+  Assert-DshosUpdaterFiles $Root $known.Value $old
+  $cache = Join-Path $State 'bootstrap'
+  [void][IO.Directory]::CreateDirectory($cache)
+  if ((Get-Item -LiteralPath $cache -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '升级助手缓存目录异常。' }
+  $target = Join-Path $cache ("updater-" + $meta.sha256 + '.tgz')
+  if (!(Test-Path -LiteralPath $target)) { [IO.File]::Copy($source,$target,$false) }
+  if (((Get-Item -LiteralPath $target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      (Get-DshosFileSha256 $target) -ine $meta.sha256) { throw '升级助手缓存校验失败。' }
+  return [pscustomobject]@{ path=$target; files=$meta.installedFiles; hash=$meta.sha256 }
+}
+
+function Assert-DshosOfflineTargets {
+  param([string]$DshCommand, [string]$ConnectorTarget, [string]$ProviderTarget, $Updater)
+  # pnpm's default store depends on the target volume. Exercise the official
+  # resolver there, without copying settings or touching the desktop manifest.
+  $homePath = [IO.Path]::GetFullPath($env:DSH_HOME).TrimEnd('\')
+  $probe = Join-Path $homePath ('linkcheck-' + [Guid]::NewGuid().ToString('N'))
+  if (Test-Path -LiteralPath $probe) { throw '临时检查目录已存在。' }
+  $previousHome = $env:DSH_HOME
+  [void][IO.Directory]::CreateDirectory($probe)
+  try {
+    $env:DSH_HOME = $probe
+    $targets = @('plugin', '--profile', 'linkcheck', 'add', '--save-exact', '--offline', '--ignore-scripts',
+      $ConnectorTarget, $ProviderTarget, "$SplitBalanceAuthPackageName@$SplitBalanceAuthVersion")
+    if ($Updater) { $targets += $Updater.path }
+    [void](Invoke-DshosCommand $DshCommand $targets)
+  } catch {
+    throw '目标磁盘的离线依赖检查未通过，原插件配置已保留。请在可联网时使用同一版本的完整安装包重试，或先补齐此磁盘的依赖缓存。'
+  } finally {
+    $env:DSH_HOME = $previousHome
+    $resolved = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $probe).ProviderPath)
+    if ((Split-Path -Parent $resolved) -ine $homePath -or $resolved -ine $probe -or
+        (Split-Path -Leaf $resolved) -cnotmatch '^linkcheck-[a-f0-9]{32}$' -or
+        ((Get-Item -LiteralPath $resolved -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw '临时检查目录异常，停止安装。'
+    }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+  }
+}
+
 function Install-DshosDesktopConnector {
   param([string]$DshCommand, [string]$Application, [string]$ConnectorTarget, [string]$ProviderTarget)
+  $lock = $null
+  $updater = $null
+  try {
+    if ($OfficialBalancePackageVersion -cin @('0.3.0-rc.1', '0.3.0-rc.2')) {
+      Assert-DshosDesktopStopped $Application
+      $manifest = Get-DshosProfileManifestPath 'desktop'
+      $root = Split-Path -Parent $manifest
+      $profileData = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+      $state = Join-Path $root '.dshos-link\plugin-updater-v1'
+      if ((Test-Path -LiteralPath $state) -or $profileData.dependencies.PSObject.Properties['@dshos-link/connector-updater'] -or
+          (Test-Path -LiteralPath (Join-Path $root 'node_modules\@dshos-link\connector-updater')) -or
+          $profileData.dsh.profile.bundles -ccontains '@dshos-link/connector-updater') {
+        [void][IO.Directory]::CreateDirectory($state)
+        foreach ($dir in @((Split-Path -Parent $state), $state)) {
+          if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '升级记录目录异常。' }
+        }
+        $lock = [IO.FileStream]::new((Join-Path $state 'operation.json.lock'), [IO.FileMode]::CreateNew,
+          [IO.FileAccess]::Write, [IO.FileShare]::Read, 4096, [IO.FileOptions]::DeleteOnClose)
+        $bytes = [Text.Encoding]::ASCII.GetBytes([string]$PID + [Environment]::NewLine)
+        $lock.Write($bytes,0,$bytes.Length)
+        $lock.Flush($true)
+        $updater = Get-DshosUpdaterReplacement $root $state
+      }
+      if ($env:npm_config_offline -in @('true', '1') -or $env:pnpm_config_offline -in @('true', '1')) {
+        Assert-DshosOfflineTargets $DshCommand $ConnectorTarget $ProviderTarget $updater
+        Assert-DshosDesktopStopped $Application
+      }
+    }
+    return Install-DshosDesktopPackages $DshCommand $Application $ConnectorTarget $ProviderTarget $updater
+  } finally { if ($lock) { $lock.Dispose() } }
+}
+
+function Install-DshosDesktopPackages {
+  param([string]$DshCommand, [string]$Application, [string]$ConnectorTarget, [string]$ProviderTarget, $Updater)
   for ($attempt = 0; $attempt -lt 2; $attempt++) {
     try {
-      return Install-DshosConnectorWithBalance $DshCommand 'desktop' $ConnectorTarget $ProviderTarget
+      return Install-DshosConnectorWithBalance $DshCommand 'desktop' $ConnectorTarget $ProviderTarget $Updater
     } catch {
       $failure = $_.Exception
       if ($failure.Data['DshosRollbackFailed'] -eq $true) { throw }
@@ -141,7 +280,7 @@ function Invoke-DshosDesktopManager {
     Write-DshosInstallDiagnostic 'install' 'ok' 'none' 0 0
     Write-Host ('桌面版插件 ' + $ConnectorVersion + ' 已安装。请打开原 DSH 桌面版，在左侧“插件 → DSHOS Link”开始配对。')
   } finally {
-    [Environment]::SetEnvironmentVariable('DSH_HOME', $previousHome, 'Process')
+    $env:DSH_HOME = $previousHome
     if ($null -ne $desktopMutex) { Exit-DshosManagerMutex $desktopMutex }
   }
 }
