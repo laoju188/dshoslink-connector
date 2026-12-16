@@ -121,8 +121,8 @@ export interface WindowsPairingRuntime {
   readonly registration?: DshRegistrationHttp
   readonly enrollment?: DshEnrollmentHttp
   currentBinding(): PairingAuthorizationBinding | undefined
-  activateCloud?(cloud:CloudDesktopRuntime):Promise<void>
-  maintainCloud?(cloud:CloudDesktopRuntime):Promise<void>
+  activateCloud?(cloud:CloudDesktopRuntime):Promise<number|void>
+  maintainCloud?(cloud:CloudDesktopRuntime,recheck?:boolean):Promise<void>
   registrationNotificationState?(healthy: boolean): void
   dispose(): void
 }
@@ -170,8 +170,8 @@ export async function createWindowsPairingRuntime(
   let currentBinding: (() => PairingAuthorizationBinding | undefined) | undefined
   let stopRetirementMonitor: (() => void) | undefined
   let registrationMonitor: RegistrationStatusMonitor | undefined
-  let activateCloud:((cloud:CloudDesktopRuntime)=>Promise<void>)|undefined
-  let maintainCloud:((cloud:CloudDesktopRuntime)=>Promise<void>)|undefined
+  let activateCloud:WindowsPairingRuntime['activateCloud']
+  let maintainCloud:WindowsPairingRuntime['maintainCloud']
   const startup = new StartupObservation()
   try {
     identity = await startup.run('identity', () => loadOrCreateWindowsPairingIdentity({
@@ -291,8 +291,8 @@ export async function createWindowsPairingRuntime(
       }))
       stopRetirementMonitor = () => registrationMonitor?.stop()
     }
-    maintainCloud=async cloud=>{if(disposed)throw Error('cloud_pairing_runtime_unavailable')
-      await cloud.provisionRelay(trustStore,relayRootKeyStore!,relayConnectorCredentialStore!)}
+    maintainCloud=async (cloud,recheck)=>{if(disposed)throw Error('cloud_pairing_runtime_unavailable')
+      await cloud.provisionRelay(trustStore,relayRootKeyStore!,relayConnectorCredentialStore!,recheck)}
     activateCloud=async cloud=>{
       if(disposed||!identity)throw Error('cloud_pairing_runtime_unavailable')
       if(lanHosts.length===0)throw Error('cloud_pairing_connection_unavailable')
@@ -305,13 +305,18 @@ export async function createWindowsPairingRuntime(
       // A published offer is immediately visible to the phone. Finish the
       // authoritative local activation first, including protected storage;
       // otherwise its first AUTH_START can arrive before trust is ready.
-      await cloud.connect(trustStore,invalidatePrevious)
+      const current=await cloud.connect(trustStore,invalidatePrevious)
       if(disposed)throw Error('cloud_pairing_context_ended')
       const relayKey=await cloud.relayPublicKey()
       if(disposed)throw Error('cloud_pairing_context_ended')
       if(lanHosts.length===0)throw Error('cloud_pairing_connection_unavailable')
-      await cloud.connect(trustStore,invalidatePrevious,{revision:Date.now(),ca:identity.caDer.toString('base64url'),leaf:new X509Certificate(identity.leafCertPem).raw.toString('base64url'),
-        pin:identity.pin.toString('base64url'),candidates:lanHosts.map(host=>({host,port:options.port})),relayKey})
+      const offer={ca:identity.caDer.toString('base64url'),leaf:new X509Certificate(identity.leafCertPem).raw.toString('base64url'),
+        pin:identity.pin.toString('base64url'),candidates:lanHosts.map(host=>({host,port:options.port})),relayKey}
+      // The signed read can already contain our publication after a lost
+      // response or restart. Do not extend its original refresh deadline.
+      const remaining=cloud.matchingOfferRefreshMs(current,offer)
+      if(remaining>0)return remaining
+      await cloud.connect(trustStore,invalidatePrevious,{revision:Date.now(),...offer})
       if(disposed)throw Error('cloud_pairing_context_ended')
     }
   } catch (error) {

@@ -617,14 +617,18 @@ export async function registerWindowsPairingRuntime(
       if(runtime?.enrollment?.enrollment.snapshot()||legacy&&legacy.status!=='PAIRED'&&legacy.status!=='REVOKED')throw Error('cloud_pairing_close_qr_first')
     },
     activate:async cloud=>{
-      await controller.refreshLanAddresses()
+      const before=controller.currentRuntime()?.runtime
+      try{await controller.refreshLanAddresses()}catch(error){
+        if(!before||before!==controller.currentRuntime()?.runtime||controller.connectorStatus().state!=='READY')throw error
+        throw Error('cloud_pairing_connection_unavailable',{cause:error})
+      }
       const runtime=controller.currentRuntime()?.runtime
-      if(!runtime?.activateCloud)throw Error('cloud_pairing_connection_unavailable')
-      await runtime.activateCloud(cloud)
-    },maintain:async cloud=>{
+      if(!runtime?.activateCloud||runtime!==before)throw Error('cloud_pairing_context_ended')
+      return runtime.activateCloud(cloud)
+    },maintain:async (cloud,recheck)=>{
       const runtime=controller.currentRuntime()?.runtime
       if(!runtime?.maintainCloud)throw Error('cloud_pairing_connection_unavailable')
-      await runtime.maintainCloud(cloud)
+      await runtime.maintainCloud(cloud,recheck)
     }})
   new CloudPairingRemote(ctx,cloudHost)
   ctx.effect(()=>()=>cloudHost.dispose(),'dshos-link-cloud-pairing')

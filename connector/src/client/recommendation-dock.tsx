@@ -29,9 +29,17 @@ interface Feedback { readonly offerId: string; readonly text: string; readonly e
 
 function focused(): boolean { return document.visibilityState === 'visible' && document.hasFocus() }
 
-async function read(remote: RecommendationSettingsClient, lease: ViewLease, action: 'view' | 'leave' | 'validate',
-  offerId?: string): Promise<RecommendationView> {
-  const result = remoteValue(await remote.request(JSON.stringify({ protocolVersion: 1, action, ...lease, ...(offerId ? { offerId } : {}) })))
+function accountRefreshId(view: RecommendationView): string | undefined {
+  if (view.status !== 'account' || view.accountRecovery !== 'refresh' || view.offer || !('refreshId' in view)) return
+  const id = view.refreshId
+  return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(id)
+    ? id : undefined
+}
+
+async function read(remote: RecommendationSettingsClient, lease: ViewLease,
+  ...[action, id]: ['view' | 'leave'] | ['validate' | 'refresh-account', string]): Promise<RecommendationView> {
+  const field = action === 'validate' ? { offerId: id } : action === 'refresh-account' ? { refreshId: id } : {}
+  const result = remoteValue(await remote.request(JSON.stringify({ protocolVersion: 1, action, ...lease, ...field })))
   if (result.status !== 200 || result.body.length > 4096) throw Error('recommendation_view_unavailable')
   const value = JSON.parse(result.body) as RecommendationView & { protocolVersion?: number }
   if (value.protocolVersion !== 1 || value.sessionId !== lease.sessionId) throw Error('recommendation_view_scope')
@@ -49,15 +57,27 @@ export function plainRecommendationTab(event: KeyboardEvent): boolean {
     && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
 }
 
-// The slot belongs to the composer. Only style its visible hint and the placeholder it replaces.
+// InputBar's first child is a zero-height overlay. Flow the preview after any notice.
+// The empty editor already reserves a line, 4px top padding and the 12px card gap.
 const hintStyle = `
+[data-composer-card]:not(:has(:is(${busySelector},[role="textbox"][aria-disabled="true"])))
+  > [data-composer-overlay]:has([data-dshos-recommendation-status]) {position:relative;height:auto;min-width:0;flex:none}
+[data-composer-card]:not(:has(:is(${busySelector},[role="textbox"][aria-disabled="true"])))
+  > [data-composer-overlay]:has([data-dshos-suggestion]) {position:relative;height:auto;min-width:0;flex:none;
+  margin-block-end:calc(-1lh - 16px)}
+[data-dshos-recommendation-status] {display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:0 14px;white-space:normal;overflow-wrap:anywhere;
+  font-size:.9em;line-height:1.5;color:var(--dsw-alias-label-caption,GrayText)}
+[data-dshos-recommendation-status] button {pointer-events:auto;cursor:pointer;font:inherit;white-space:normal;
+  overflow-wrap:anywhere;max-width:100%;background:none;border:0;padding:2px 0;text-decoration:underline;
+  color:var(--dsw-alias-state-business-primary,LinkText)}
+[data-dshos-recommendation-status] button:focus-visible {outline:2px solid currentColor;outline-offset:2px}
+[data-composer-card]:has(:is(${busySelector},[role="textbox"][aria-disabled="true"])) [data-dshos-recommendation-status] {display:none}
+[data-dshos-recommendation-status] + [data-dshos-suggestion] {margin-block-start:12px}
 [data-composer-card]:has([data-dshos-suggestion]) [data-composer-placeholder] {visibility:hidden}
-[data-dshos-suggestion] {position:absolute;z-index:1;top:12px;left:14px;right:12px;display:flex;
-  align-items:baseline;gap:8px;pointer-events:none;color:var(--dsw-alias-label-caption,GrayText);line-height:inherit}
-[data-dshos-suggestion] span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-[data-dshos-suggestion-expanded] span {white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-block-size:7em;pointer-events:auto}
-[data-composer-card]:has([data-dshos-suggestion-expanded]):not(:has(:is(${busySelector},[role="textbox"][aria-disabled="true"])))
-  [role="textbox"][contenteditable="true"] {min-block-size:8em}
+[data-dshos-suggestion] {position:relative;z-index:1;margin:0 12px 0 14px;padding-top:4px;display:flex;
+  align-items:flex-start;gap:8px;pointer-events:none;color:var(--dsw-alias-label-caption,GrayText);line-height:inherit}
+[data-dshos-suggestion] span {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;
+  max-block-size:5lh;pointer-events:auto}
 [data-dshos-suggestion] button {margin-left:auto;flex:none;pointer-events:auto;font:inherit;font-size:.85em;
   color:inherit;border:0;background:transparent;padding:0 3px;cursor:pointer}
 [data-composer-card]:has(:is(${busySelector},[role="textbox"][aria-disabled="true"])) [data-dshos-suggestion] {display:none}
@@ -66,8 +86,18 @@ const hintStyle = `
 `
 
 const STATUS: Partial<Record<RecommendationView['status'], string>> = {
-  unsupported: '当前模型暂不支持推荐', account: '电脑账号暂不可用于推荐',
+  unsupported: '当前模型暂不支持推荐', account: '暂未获取到 DSH 账号信息，请在设置中查看「账号与余额」',
   limit: '今日推荐次数已用完', unavailable: '推荐暂不可用',
+}
+
+function accountMessage(recovery: RecommendationView['accountRecovery']): string | undefined {
+  switch (recovery) {
+    case 'refresh': return '暂未获取 DSH 账号资料，推荐已暂停'
+    case 'pending': return '正在核对 DSH 账号资料…'
+    case 'cooldown': return '账号资料仍不可用。可稍后刷新，或在「设置 → 账号与余额」重新登录原账号'
+    case 'signed-out': return '请在设置的「账号与余额」中登录 DSH'
+    default: return STATUS.account
+  }
 }
 
 export function RecommendationDock({ useSession, useInput, inputActions, remote, preference, qa }: RecommendationDockProps): JSX.Element | null {
@@ -83,6 +113,8 @@ export function RecommendationDock({ useSession, useInput, inputActions, remote,
 function CurrentRecommendationDock({ session, input, inputActions, remote, preference, qa }: RecommendationEditorProps): JSX.Element | null {
   const [focus, setFocus] = useState(focused)
   const [value, setValue] = useState<RecommendationView>()
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  const recover = useRef<(source: RecommendationView, button: HTMLButtonElement) => void>()
   const [feedback, setFeedback] = useState<Feedback>()
   const [adopted, setAdopted] = useState<string>()
   const [editor, setEditor] = useState<HTMLElement | null>(null)
@@ -129,7 +161,9 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
     if (!card) { report('editor-missing', lastAttempt.current); return }
     let composingEditor: Element | null = null
     let observedEditor: HTMLElement | null = null
-    let inFlight: ViewLease | undefined
+    const preferenceAtOpen = preference?.snapshot()
+    const consumed = new Set<string>()
+    let inFlight: { lease: ViewLease } | undefined
     let expires: number | undefined
     const available = () => {
       const editor = card.querySelector<HTMLElement>(editorSelector)
@@ -144,12 +178,16 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
     const blockedEditor = () => !focused() ? 'background' : !observedEditor ? 'editor-missing' : 'editor-blocked'
     const leave = () => {
       const previous = lease.current
+      consumed.clear()
+      recover.current = undefined
+      inFlight = undefined
       lease.current = undefined
       pending.current = undefined
       window.clearTimeout(expires)
       if (previous) void read(remote, previous, 'leave').catch(() => {})
     }
-    const refresh = async () => {
+    const refresh = async (manual?: { refreshId: string; lease: ViewLease; editor: HTMLElement; draftRev: number }) => {
+      if (manual && (lease.current !== manual.lease || consumed.has(manual.refreshId))) return
       if (!available()) {
         report(blockedEditor(), lastAttempt.current)
         if (lease.current) { leave(); setValue(undefined) }
@@ -157,29 +195,69 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
       }
       const next = lease.current ?? { sessionId: session.sessionId, viewId: newRecommendationOperationId() }
       lease.current = next
-      if (inFlight === next) return
-      inFlight = next
+      if (inFlight?.lease === next && !manual) return
+      // An explicit click supersedes an earlier poll. Its reply must not be undone by that poll.
+      const request = { lease: next }
+      inFlight = request
+      const failed = () => {
+        if (inFlight !== request || lease.current !== next) return
+        recover.current = undefined
+        inFlight = undefined
+        if (manual) setRefreshFailed(true)
+        else setValue(undefined)
+      }
+      if (manual) {
+        // Even a missing response may mean the host has consumed this one-time offer.
+        consumed.add(manual.refreshId)
+        recover.current = undefined
+        setValue({ sessionId: next.sessionId, status: 'account', accountRecovery: 'pending' })
+        window.clearTimeout(expires)
+        expires = window.setTimeout(failed, 5500)
+      }
       const refreshGeneration = invalidation.current
       try {
-        const reply = await read(remote, next, 'view')
+        const reply = manual ? await read(remote, next, 'refresh-account', manual.refreshId) : await read(remote, next, 'view')
+        if (inFlight !== request) return
         const attempt = Number.isSafeInteger(reply.qaAttempt) && reply.qaAttempt! > 0 ? reply.qaAttempt : undefined
         if (reply.offer) report('received', attempt)
         else if (attempt !== undefined && reply.status !== 'generating') report('no-offer', attempt)
         if (lease.current === next && available()) {
+          if (manual && (!live.current.ready || preference?.snapshot() !== preferenceAtOpen
+            || observedEditor !== manual.editor || live.current.draftRev !== manual.draftRev)) {
+            setValue(undefined)
+            return
+          }
           lastAttempt.current = attempt
-          setValue(reply)
+          setRefreshFailed(false)
+          const refreshId = accountRefreshId(reply)
+          setValue(refreshId && consumed.has(refreshId) ? { sessionId: next.sessionId, status: 'account' } : reply)
+          const target = observedEditor
+          const draftRev = live.current.draftRev
+          recover.current = refreshId && !consumed.has(refreshId)
+            ? (source, button) => {
+              if (source !== reply || lease.current !== next || live.current.value !== reply || !live.current.ready
+                || preference?.snapshot() !== preferenceAtOpen || !available() || !target || observedEditor !== target
+                || live.current.draftRev !== draftRev || target.checkVisibility?.({ checkVisibilityCSS: true }) === false
+                || !button.isConnected || !button.getClientRects().length
+                || button.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return
+              void refresh({ refreshId, lease: next, editor: target, draftRev })
+              if (document.activeElement === button) target.focus({ preventScroll: true })
+            } : undefined
           if (reply.offer) {
             setFeedback(previous => previous && previous.expiredAt === refreshGeneration && previous.offerId === reply.offer?.id
               ? undefined : previous)
           }
           window.clearTimeout(expires)
-          expires = window.setTimeout(() => { if (lease.current === next) setValue(undefined) }, 5500)
+          expires = window.setTimeout(() => {
+            if (lease.current === next) { recover.current = undefined; setValue(undefined) }
+          }, 5500)
         } else if (reply.offer) report(lease.current === next ? blockedEditor() : 'stale-view', attempt)
       } catch {
+        if (inFlight !== request) return
         report('view-error', lastAttempt.current)
-        if (lease.current === next) setValue(undefined)
+        failed()
       }
-      finally { if (inFlight === next) inFlight = undefined }
+      finally { if (inFlight === request) inFlight = undefined }
     }
     const sync = () => { if (available() !== Boolean(lease.current)) void refresh() }
     const startComposition = (event: CompositionEvent) => {
@@ -193,7 +271,7 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
     observer?.observe(card, { subtree: true, childList: true, attributes: true,
       attributeFilter: ['data-composer-composing','data-phase','aria-disabled','aria-expanded','role'] })
     void refresh()
-    const timer = window.setInterval(refresh, 4000)
+    const timer = window.setInterval(() => refresh(), 4000)
     return () => {
       observer?.disconnect()
       card.removeEventListener('compositionstart', startComposition, true)
@@ -201,12 +279,17 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
       window.clearInterval(timer)
       leave()
     }
-  }, [eligible, remote, session.sessionId, inputActions, report])
+  }, [eligible, remote, session.sessionId, inputActions, preference, report])
 
   const suggestion = ready && value?.sessionId === session.sessionId ? value.offer : undefined
   const notice = feedback && feedback.offerId === suggestion?.id ? feedback : undefined
   const offer = notice?.expiredAt !== undefined || suggestion?.id === adopted ? undefined : suggestion
-  const status = ready && value?.sessionId === session.sessionId ? STATUS[value.status] : undefined
+  const current = ready && value?.sessionId === session.sessionId ? value : undefined
+  const account = current?.status === 'account' && !current.offer ? current : undefined
+  const refreshId = account && accountRefreshId(account)
+  const recovery = account?.accountRecovery === 'refresh' && !refreshId ? undefined : account?.accountRecovery
+  const status = account ? (refreshFailed ? '暂时无法核对账号资料，请稍后重试' : accountMessage(recovery))
+    : current && STATUS[current.status]
   useEffect(() => {
     if (!qa || !value?.offer) return
     const attempt = value.qaAttempt
@@ -223,6 +306,7 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
     return () => window.cancelAnimationFrame(frame)
   }, [offer, qa, ready, report, session.running, value])
   const activate = useRef<() => boolean>(() => false)
+  const focusPreview = useRef<(offerId: string, body: string) => void>()
   useEffect(() => {
     const card = anchor.current?.closest<HTMLElement>('[data-composer-card]')
     const currentLease = lease.current
@@ -266,6 +350,13 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
       // Bubble after the editor: its own menu and IME have first refusal.
       if (event.target === editor && document.activeElement === editor && plainRecommendationTab(event) && accept()) event.preventDefault()
     }
+    // The host ignores clicks inside its overlay. Restore focus after a text
+    // click, without cancelling native scrolling or accepting the suggestion.
+    focusPreview.current = (offerId, body) => {
+      if (offerId === id && body === text && current() && document.activeElement !== editor) {
+        editor.focus({ preventScroll: true })
+      }
+    }
     activate.current = accept
     card.addEventListener('keydown', key)
     card.addEventListener('focusout', cancel)
@@ -276,6 +367,7 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
     return () => {
       cancel()
       activate.current = () => false
+      focusPreview.current = undefined
       card.removeEventListener('keydown', key)
       card.removeEventListener('focusout', cancel)
       document.removeEventListener('focusin', cancel, true)
@@ -287,12 +379,18 @@ function CurrentRecommendationDock({ session, input, inputActions, remote, prefe
   if (!offer && !notice && !status) return <div ref={anchor} hidden />
   return <div ref={anchor} aria-label="推荐下一句">
     <style>{hintStyle}</style>
-    {offer && <div data-dshos-suggestion="" data-dshos-suggestion-expanded={offer.text.includes('\n') || offer.text.length > 110 ? '' : undefined} title={offer.text}>
-      <span>{offer.text}</span>
+    {(notice || status) && <div data-dshos-recommendation-status="">
+      <span role="status">{notice?.text ?? status}</span>
+      {!refreshFailed && account && refreshId && <button key={refreshId} type="button"
+        title="仅刷新资料，不发送消息。若仍不可用，可在「设置 → 账号与余额」重新登录原账号" onMouseDown={event => event.preventDefault()}
+        onClick={event => recover.current?.(account, event.currentTarget)}>刷新账号资料</button>}
+    </div>}
+    {offer && <div data-dshos-suggestion="" title={offer.text}>
+      <span onClick={event => {
+        if (event.button === 0 && !event.defaultPrevented) focusPreview.current?.(offer.id, offer.text)
+      }}>{offer.text}</span>
       <button type="button" aria-label="使用推荐（Tab）" onMouseDown={event => event.preventDefault()}
         onClick={() => activate.current()}>Tab 采纳</button>
     </div>}
-    {(notice || status) && <span role="status" style={{position:'absolute',bottom:4,color:'var(--dsw-alias-label-caption)'}}>
-      {notice?.text ?? status}</span>}
   </div>
 }

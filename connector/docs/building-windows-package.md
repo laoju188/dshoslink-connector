@@ -1,6 +1,6 @@
 # 构建 Windows 连接器
 
-本页说明如何构建 0.3.3 源码。公开仓库保留 MIT 源码许可，package.json 标记为 private。正式 npm 包另含配套组件和对应使用许可。实际发行情况请核对 [npm](https://www.npmjs.com/package/@dshos-link/connector)。[Windows 安装说明](windows-installation.md)
+本页说明如何构建 0.3.5 源码。公开仓库保留 MIT 源码许可，package.json 标记为 private。正式 npm 包另含配套组件和对应使用许可。实际发行情况请核对 [npm](https://www.npmjs.com/package/@dshos-link/connector)。[Windows 安装说明](windows-installation.md)
 
 在 `connector` 目录使用 Node.js 24 与 pnpm 11.7.0。
 
@@ -15,7 +15,7 @@ corepack pnpm@11.7.0 build
 
 ## 测试
 
-- `corepack pnpm@11.7.0 test` 构建插件并测试消息队列、完成记录、暂停访问后的网络恢复、安装版本与已有功能。测试使用本机代码和合成资料。
+- `corepack pnpm@11.7.0 test` 构建插件并测试消息队列、完成记录、暂停访问后的网络恢复、配对资料刷新、首次认证准备、远程确认、推荐账号核对、输入框提示和 Tab 采纳、安装版本与已有功能。测试使用本机代码和合成资料。
 - `corepack pnpm@11.7.0 test:balance-manager` 在临时 Windows 配置目录检查余额组件选择及恢复。
 - `corepack pnpm@11.7.0 test:provider-rc2` 使用官方 DSH `0.2.2-rc.2` 的本地 SDK。把 `DSH_BALANCE_TEST_PACKAGE` 设为该 SDK 内的 `@deepseek-ai/dsh-llm-deepseek` 包目录，保留其 `@deepseek-ai/dsh-llm-deepseek-api-key` 与 Cordis 依赖布局。测试使用合成余额响应。可用 `DSH_BALANCE_TEST_OUTPUT` 指定隔离输出目录。 [DSH 0.2.2-rc.2 官方发行说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.2)
 

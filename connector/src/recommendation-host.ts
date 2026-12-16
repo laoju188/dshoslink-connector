@@ -1,5 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { randomUUID } from 'node:crypto'
 import { hostServiceIdentity } from './artifact-session-authority.js'
+import { readRuntimeDshVersion } from './runtime-version.js'
+import { supportsGuardedSessions } from './connector-metadata.js'
 import { LEGACY_PHONE_RECOMMENDATION_LENGTH, MAX_RECOMMENDATION_LENGTH, type RecommendationOrigin } from './recommendation-adoption.js'
 import type { RecommendationBudget } from './recommendation-budget.js'
 import { waitForRecommendation, type RecommendationFlow } from './recommendation-flow.js'
@@ -9,17 +12,32 @@ import type { RecommendationFlowObservation } from './recommendation-observation
 import type { RecommendationRuntimeDiagnostics } from './recommendation-runtime-diagnostics.js'
 import { prepareOfficialRecommendation, RECOMMENDATION_PROVIDER, type RecommendationLlm } from './recommendation-model.js'
 
-export type RecommendationViewRequest = { readonly action: 'view' | 'leave' | 'validate'; readonly sessionId: string;
-  readonly viewId: string; readonly offerId?: string; readonly offerTextVersion?: 2 }
+export type RecommendationViewRequest = { readonly action: 'view' | 'leave' | 'validate' | 'refresh-account'; readonly sessionId: string;
+  readonly viewId: string; readonly offerId?: string; readonly offerTextVersion?: 2; readonly refreshId?: string }
 export interface RecommendationView {
   readonly status: 'off' | 'idle' | 'unavailable' | 'unsupported' | 'account' | 'limit' | 'generating'
   readonly sessionId: string
   readonly offer?: { readonly id: string; readonly text: string }
   readonly qaAttempt?: number
+  readonly refreshId?: string
+  readonly accountRecovery?: 'refresh' | 'pending' | 'cooldown' | 'signed-out'
 }
 interface Account {
   getDeviceIdentity(): Promise<{ userId?: string }>
-  watch(signal: AbortSignal, includeIdentityChanges: boolean): AsyncIterable<{ type: string; state?: { authenticated?: boolean } }>
+  getProfile?(client: { version: string; locale: string; timezoneOffsetSeconds: number }): Promise<{ status?: string } | null>
+  watch(signal: AbortSignal, includeIdentityChanges: boolean): AsyncIterable<{ type: string; state?: { status?: string } }>
+}
+interface AccountWatch {
+  service: Account
+  lifetime: AbortController
+  started: number
+  state?: string
+  revision: number
+  checked: boolean
+  reading: boolean
+  retryAt: number
+  refreshedAt: number
+  grants: Map<string, string>
 }
 interface LiveSession { readonly id: string; readonly header: { readonly createdAt: number; readonly origin?: string } }
 interface Sessions { get(id: string): LiveSession | undefined }
@@ -54,11 +72,14 @@ export class HostRecommendation {
   private flow?: RecommendationFlow
   private budget?: RecommendationBudget
   private account?: string
-  private watching?: Account
+  private watching?: AccountWatch
+  private refreshing?: AccountWatch
+  private watchFailure?: { service: unknown; retryAt: number }
   private expiry?: ReturnType<typeof setTimeout>
   private readonly listeners: (() => void)[]
 
-  constructor(private readonly ctx: Context, private readonly diagnostics?: RecommendationRuntimeDiagnostics) {
+  constructor(private readonly ctx: Context, private readonly diagnostics?: RecommendationRuntimeDiagnostics,
+    private readonly version = readRuntimeDshVersion()) {
     const events = ctx as unknown as { on(name: string, callback: (...args: unknown[]) => void): () => void }
     this.listeners = [
       events.on('session/event', (session, event) => this.sessionEvent(session, event)),
@@ -66,7 +87,12 @@ export class HostRecommendation {
         const id = object(session)?.id
         if (typeof id === 'string') { this.invalidateSession(id); this.turns.delete(id) }
       }),
-      events.on('deepseek-account/signed-out', () => this.changeAccount(undefined)),
+      events.on('deepseek-account/signed-out', () => this.resetAccount()),
+      // Invalidate synchronously. Do not inspect the key or any stored credentials.
+      events.on('credentials/record-updated', () => this.resetAccount()),
+      events.on('internal/service', name => {
+        if (name === 'deepseekAccount' || name === 'credentials' || name === 'llm') this.resetAccount()
+      }),
     ]
   }
 
@@ -85,6 +111,7 @@ export class HostRecommendation {
   }
 
   settingsChanged(): void {
+    this.watching?.grants.clear()
     this.origins.clear()
     this.turns.clear()
     this.flow?.invalidate()
@@ -97,6 +124,7 @@ export class HostRecommendation {
       ...(qaAttempt === undefined ? {} : { qaAttempt }) })
     if (action === 'leave') {
       this.views.delete(key)
+      this.watching?.grants.delete(key)
       if (this.departed.size < 128) this.departed.set(key, performance.now() + ATTENTION_MS)
       this.reconcile()
       return reply('idle')
@@ -107,13 +135,36 @@ export class HostRecommendation {
     const session = this.session(sessionId), selection = this.selection(sessionId)
     if (!session || !selection || this.workspace(sessionId) === undefined) return reply('unavailable')
     if (selection.provider !== RECOMMENDATION_PROVIDER) return reply('unsupported')
-    this.observeAccount()
     if (!this.views.has(key) && this.views.size >= 32) this.reconcile()
     if (action === 'view' && !this.departed.has(key) && (this.views.has(key) || this.views.size < 32)) {
+      if (!this.activeView(key, sessionId)) this.watching?.grants.delete(key)
       this.views.set(key, { key, sessionId, current: valid, expires: performance.now() + ATTENTION_MS, mobile, offerTextVersion })
       this.reconcile()
+      if (this.activeView(key, sessionId)) this.observeAccount()
     }
-    if (!this.account) return reply('account')
+    // A new subscription always yields its initial snapshot asynchronously. Do not flash a failure on first paint.
+    if (!this.account && !this.watchFailure && this.watching && !this.watching.checked &&
+        performance.now() - this.watching.started < 3000) return reply('idle')
+    if (!this.account) {
+      const watch = this.watching
+      const view = this.views.get(key)
+      if (mobile || !watch || !this.live(watch) || !view || view.mobile || !this.activeView(key, sessionId)) return reply('account')
+      if (watch.state === 'signed-out') return { ...reply('account'), accountRecovery: 'signed-out' }
+      if (watch.state !== 'credential-stored' || !supportsGuardedSessions(this.version)
+        || typeof watch.service.getProfile !== 'function') return reply('account')
+      if (action === 'refresh-account') {
+        if (!request.refreshId || watch.grants.get(key) !== request.refreshId) return reply('account')
+        watch.grants.clear()
+        if (!this.refreshing && performance.now() - watch.refreshedAt >= 15_000) void this.refreshProfile(watch)
+      }
+      if (this.refreshing) return { ...reply('account'), accountRecovery: 'pending' }
+      if (performance.now() - watch.refreshedAt < 15_000) return { ...reply('account'), accountRecovery: 'cooldown' }
+      if (action !== 'view') return reply('account')
+      const refreshId = watch.grants.get(key) ?? randomUUID()
+      watch.grants.set(key, refreshId)
+      return { ...reply('account'), accountRecovery: 'refresh', refreshId }
+    }
+    if (action === 'refresh-account') return reply('idle')
     const saved = this.origins.get(sessionId)
     const origin = saved && saved.audience.includes(key) && this.current(saved)
     const suggestion = origin && this.activeView(key, sessionId) ? this.flow.offer(origin) : undefined
@@ -139,6 +190,7 @@ export class HostRecommendation {
 
   close(): void {
     this.lifetime.abort()
+    this.stopWatching()
     clearTimeout(this.expiry)
     this.views.clear()
     this.settingsChanged()
@@ -171,29 +223,108 @@ export class HostRecommendation {
     this.settingsChanged()
   }
 
-  private observeAccount(): void {
-    const account = this.ctx.get('deepseekAccount') as Account | undefined
-    if (!account || typeof account.watch !== 'function' || typeof account.getDeviceIdentity !== 'function') return
-    const identity = hostServiceIdentity(account)
-    if (hostServiceIdentity(this.watching) === identity) return
-    this.watching = account
+  private resetAccount(): void {
+    this.watchFailure = undefined
+    this.stopWatching()
+  }
+
+  private stopWatching(): void {
+    const watch = this.watching
+    this.watching = undefined
+    watch?.lifetime.abort()
     this.changeAccount(undefined)
-    const signal = this.lifetime.signal
-    const current = (): boolean => !signal.aborted && hostServiceIdentity(this.watching) === identity
-      && hostServiceIdentity(this.ctx.get('deepseekAccount')) === identity
+  }
+
+  private live(watch: AccountWatch): boolean {
+    return this.watching === watch && !watch.lifetime.signal.aborted
+      && hostServiceIdentity(this.ctx.get('deepseekAccount')) === hostServiceIdentity(watch.service)
+  }
+
+  private observeAccount(): void {
+    if (this.lifetime.signal.aborted) return
+    if (this.watching && this.live(this.watching)) {
+      const watch = this.watching
+      if (!this.account && !watch.reading && this.refreshing !== watch && watch.checked && watch.state !== 'signed-out'
+        && performance.now() >= watch.retryAt) void this.readAccount(watch)
+      return
+    }
+    this.stopWatching()
+    const service = this.ctx.get('deepseekAccount') as Account | undefined
+    if (!service || typeof service.watch !== 'function' || typeof service.getDeviceIdentity !== 'function') return
+    if (this.watchFailure?.service !== hostServiceIdentity(service)) this.watchFailure = undefined
+    if (this.watchFailure && performance.now() < this.watchFailure.retryAt) return
+    const watch: AccountWatch = { service, lifetime: new AbortController(), started: performance.now(),
+      revision: 0, checked: false, reading: false, retryAt: 0, refreshedAt: -Infinity, grants: new Map() }
+    this.watching = watch
     void (async () => {
       try {
-        for await (const change of account.watch(signal, true)) {
-          if (!current()) return
-          if (change.type === 'credentials-changed') this.changeAccount(undefined)
-          const value = await account.getDeviceIdentity()
-          if (current()) this.changeAccount(value.userId || undefined)
+        for await (const change of service.watch(watch.lifetime.signal, true)) {
+          if (!this.live(watch)) return
+          this.watchFailure = undefined
+          watch.state = change.state?.status
+          if (change.type === 'credentials-changed' || watch.state === 'signed-out') {
+            watch.grants.clear()
+            watch.revision++
+            watch.retryAt = 0
+            watch.reading = false
+            this.changeAccount(undefined)
+          }
+          if (watch.state === 'signed-out') {
+            watch.checked = true
+            this.diagnostics?.identity('signed-out')
+          } else {
+            // Keep receiving revocations even while an official profile read is pending.
+            void this.readAccount(watch)
+          }
         }
-      } catch { /* A local identity read failure makes the route unavailable. */ }
+      } catch { if (this.watching === watch) this.diagnostics?.identity('watch-error') }
       finally {
-        if (current()) { this.watching = undefined; this.changeAccount(undefined) }
+        if (this.watching === watch) {
+          this.watchFailure = { service: hostServiceIdentity(service), retryAt: performance.now() + 10_000 }
+          this.stopWatching()
+        }
       }
     })()
+  }
+
+  // Only a foreground desktop click may query the Platform. A profile request can
+  // invalidate an expired login in DSH. Neither polling nor a phone request starts one.
+  private async refreshProfile(watch: AccountWatch): Promise<void> {
+    const revision = watch.revision
+    this.refreshing = watch
+    watch.refreshedAt = performance.now()
+    try {
+      this.diagnostics?.identity('refresh')
+      const profile = await watch.service.getProfile!({ version: this.version,
+        locale: Intl.DateTimeFormat().resolvedOptions().locale, timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 })
+      this.diagnostics?.identity(profile?.status === 'ready' ? 'profile-ready' : 'profile-unavailable')
+    } catch {
+      this.diagnostics?.identity('profile-unavailable')
+    } finally {
+      // Success can also produce a newer identity snapshot. Never adopt a profile payload.
+      if (this.refreshing === watch) this.refreshing = undefined
+      if (this.live(watch) && watch.revision === revision) await this.readAccount(watch)
+    }
+  }
+
+  private async readAccount(watch: AccountWatch): Promise<void> {
+    const revision = ++watch.revision
+    const current = () => revision === watch.revision && this.live(watch)
+    watch.reading = true
+    try {
+      const identity = await watch.service.getDeviceIdentity()
+      if (!current()) return
+      const id = typeof identity.userId === 'string' && identity.userId.trim() ? identity.userId : undefined
+      if (!watch.checked || id !== this.account) this.diagnostics?.identity(id ? 'ready' : 'missing')
+      this.changeAccount(id)
+    } catch {
+      if (current()) {
+        this.changeAccount(undefined)
+        this.diagnostics?.identity('read-error')
+      }
+    } finally {
+      if (current()) { watch.checked = true; watch.reading = false; watch.retryAt = performance.now() + 10_000 }
+    }
   }
 
   private activeView(key: string, sessionId: string): boolean {
@@ -221,7 +352,7 @@ export class HostRecommendation {
     }
     for (const view of this.views.values()) {
       if (this.activeView(view.key, view.sessionId)) expiry = Math.min(expiry, view.expires)
-      else this.views.delete(view.key)
+      else { this.views.delete(view.key); this.watching?.grants.delete(view.key) }
     }
     for (const [sessionId, origin] of this.origins) {
       if (!this.current(origin)) this.invalidateSession(sessionId)
@@ -280,7 +411,7 @@ export class HostRecommendation {
     if (!exchange) { observe?.('ineligible'); return }
     const sessionId = session.id, selection = this.selection(sessionId), workspaceId = this.workspace(sessionId)
     const llm = this.ctx.get('llm') as RecommendationLlm | undefined
-    const accountService = this.watching
+    const accountService = this.watching?.service
     if (selection?.provider !== RECOMMENDATION_PROVIDER || workspaceId === undefined || !llm || !accountService) {
       observe?.('unavailable'); return
     }

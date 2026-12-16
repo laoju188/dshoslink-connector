@@ -13,6 +13,14 @@ import { ServiceAccessFailure, type ServiceAccessDiagnostic } from './service-ac
 
 const computerConflictGuidance='当前电脑的配对身份与账号已有的记录不一致，原配对仍保留。若仍用原电脑，请打开原来的 DSH 配置。要改用当前电脑，请在手机“电脑 → 连接与安全 → 管理电脑配对”核对并解除原配对，再获取新的配对码。'
 
+// A failed refresh grants nothing. Only these transient paths may still
+// perform a separately signed relay-read, with extra local binding checks.
+function canRecheckRelay(error:unknown):boolean{
+  if(!(error instanceof Error)||error instanceof ServiceAccessFailure||error instanceof CloudPairingHttpError)return false
+  return ['cloud_pairing_current_expired','cloud_pairing_response_expired','cloud_pairing_timeout',
+    'cloud_pairing_connection_unavailable'].includes(error.message)||cloudFailureReason(error)==='network'
+}
+
 export interface CloudPairingView {
   available:boolean
   phase:'loading'|'disabled'|'ready'|'waiting'|'completing'|'paired'|'connected'|'ended'|'problem'
@@ -28,8 +36,8 @@ export interface CloudPairingHostOptions {
   retained():boolean
   available?():boolean
   create(signal:AbortSignal):Promise<CloudDesktopRuntime>
-  activate(runtime:CloudDesktopRuntime):Promise<void>
-  maintain?(runtime:CloudDesktopRuntime):Promise<void>
+  activate(runtime:CloudDesktopRuntime):Promise<number|void>
+  maintain?(runtime:CloudDesktopRuntime,recheck:boolean):Promise<void>
   assertNoQrOperation():void
   monotonic():number
   schedule?(task:()=>void,delay:number):()=>void
@@ -57,7 +65,10 @@ export class CloudPairingHost {
   private lastView=0
   private backgroundUntil=0
   private stopBackground:(()=>void)|null=null
-  private activated=false
+  private activated:{pairingId:string;receipt:string}|null=null
+  private offerProblem:string|null=null
+  private relayPending=false
+  private checkpointAt:number|null=null
   private refreshAt=0
   private refreshRevision=0
   private maintainAt=0
@@ -142,7 +153,10 @@ export class CloudPairingHost {
     // Offers expire after five minutes. Retained pairing is serviced independently
     // of the panel, at bounded cadence; no relay tickets are acquired here.
     const fast=!saved||remaining>0&&this.authenticatedPairing===null
-    const delay=saved?Math.max(fast?5000:30000,this.pollAt-now):Math.min(remaining,Math.max(5000,this.pollAt-now))
+    // Count checkpoint time towards the wait. The vault remains serialized,
+    // even if diagnostic persistence takes longer than the entire interval.
+    const due=(this.checkpointAt??now)+(fast?5000:30000)
+    const delay=saved?Math.max(0,due-now,this.pollAt-now):Math.min(remaining,Math.max(5000,this.pollAt-now))
     if(this.options.schedule)this.stopBackground=this.options.schedule(task,delay)
     else{const timer=setTimeout(task,delay);timer.unref();this.stopBackground=()=>clearTimeout(timer)}
   }
@@ -160,7 +174,9 @@ export class CloudPairingHost {
     if(this.disposed||this.options.available?.()===false)return
     if(this.idleTerminal())return
     if(!this.runtime){this.resumeRetained();return}
-    this.refreshRevision++;this.refreshAt=0;this.pollAt=0
+    this.refreshRevision++;this.refreshAt=0
+    // A changed address invalidates the old offer, not a server cooldown.
+    if(!this.offerProblem&&!this.relayPending&&!this.servicePause)this.pollAt=0
     void this.advance().finally(()=>this.scheduleBackground()).catch(()=>{})
   }
   private hasComputerConflict(j:CloudDesktopJournal|null|undefined):boolean{
@@ -184,6 +200,11 @@ export class CloudPairingHost {
         this.enabled?'电脑插件已准备就绪，等待输入配对码。请在手机打开“配对 DSH”，将 8 位配对码填到下方。':'配对服务暂时无法使用，请稍后重试。已有配对不受影响。',
       canEnter:this.enabled===true&&(!j||refused||ended&&!paired&&state!=='revoked'),
       canCancel:Boolean(j&&!refused&&!paired&&!ended),retryAfterMs:0}
+    if(paired&&(this.offerProblem||this.relayPending)){
+      this.view.message=this.offerProblem
+        ?this.offerProblem+(this.relayPending?' 远程连接也在等待核对。':'')
+        :'配对已保留，正在核对远程连接准备情况。请保持 DSH 运行，稍后重新检查。'
+    }
     if(!paired&&this.hasComputerConflict(j)){
       if(this.runtime?.prepareConflictUnreadable){
         if(state!=='expired')this.view={...this.view,phase:'problem',
@@ -250,8 +271,9 @@ export class CloudPairingHost {
         if(reason==='rate_limited')this.mutationAt=this.options.monotonic()+(typeof retry==='number'?Math.min(300000,Math.max(5000,retry)):5000)
         this.pollAt=Math.max(this.pollAt,this.options.monotonic()+(typeof retry==='number'?Math.min(300000,Math.max(5000,retry)):5000))
         const old=this.view
-        if(!this.hasComputerConflict(this.runtime?.snapshot()?.journal))
-          this.view={...old,phase:old.phase==='paired'?'paired':'problem',message:old.phase==='paired'?'电脑已保存配对，暂时无法继续核对手机状态。请保持两端运行，无需重新配对。':reason==='invalid_code'?'配对码无效或已失效，请核对手机上的配对码。':
+        if(!this.hasComputerConflict(this.runtime?.snapshot()?.journal)&&
+          !((old.phase==='paired'||old.phase==='connected')&&(this.offerProblem||this.relayPending)))
+          this.view={...old,phase:old.phase==='paired'?'paired':'problem',message:old.phase==='paired'?'配对已保留，电脑正在核对连接资料。请保持 DSH 运行。':reason==='invalid_code'?'配对码无效或已失效，请核对手机上的配对码。':
           reason==='storage'?'电脑暂时无法读取或保存配对资料，原内容会保留。':
           reason==='storage_busy'?'电脑的连接资料暂时被占用，请稍后重试，原内容会保留。':
           reason==='identity_conflict'?'已有配对资料需要核对，原内容会保留。':
@@ -266,6 +288,7 @@ export class CloudPairingHost {
       }}
       if(epoch===this.epoch&&!this.disposed){
         if(this.owner!==null&&this.view.canEnter&&this.options.available?.()!==false)this.noteEntry('entry_ready')
+        this.checkpointAt=this.options.monotonic()
         await this.runtime?.checkpointDiagnostic()
         const prep=this.preparationDiagnostic();if(prep)this.earlyReporter?.report(prep)
       }
@@ -314,18 +337,52 @@ export class CloudPairingHost {
             throw error
           }
         }
-        if(this.runtime!.snapshot()!.savedReplyText&&(!this.activated||this.options.monotonic()>=this.refreshAt)){
-          const revision=this.refreshRevision
-          await this.options.activate(this.runtime!);this.check(epoch);this.activated=true
-          this.refreshAt=revision===this.refreshRevision?this.options.monotonic()+120000:0
-        }
-        if(this.activated&&this.options.monotonic()>=this.maintainAt){
-          const fast=this.backgroundUntil>this.options.monotonic()&&this.authenticatedPairing===null
-          this.maintainAt=this.options.monotonic()+(fast?5000:30000)
-          await this.options.maintain?.(this.runtime!);this.check(epoch)
-        }
+        await this.serviceSavedPairing(this.runtime!,epoch)
       }
     })
+  }
+  private async serviceSavedPairing(runtime:CloudDesktopRuntime,epoch:number):Promise<void>{
+    const record=runtime.snapshot()
+    if(!record?.savedReplyText||record.journal?.last?.state==='revoked')return
+    const pairingId=record.desktop.pairingId,receipt=record.savedReplyText
+    const check=()=>{
+      this.check(epoch)
+      const current=runtime.snapshot()
+      if(this.options.available?.()===false||current?.desktop.pairingId!==pairingId||
+        current.savedReplyText!==receipt||current.journal?.last?.state==='revoked'||
+        this.activated&&(this.activated.pairingId!==pairingId||this.activated.receipt!==receipt))
+        throw Error('cloud_pairing_source_changed')
+    }
+    check()
+    let failedRefresh:unknown
+    if(!this.activated||this.options.monotonic()>=this.refreshAt){
+      const revision=this.refreshRevision
+      try{
+        const remaining=await this.options.activate(runtime);check()
+        this.activated={pairingId,receipt};this.offerProblem=null
+        this.refreshAt=revision===this.refreshRevision?this.options.monotonic()+(remaining??120000):0
+      }catch(error){
+        check()
+        const reason=cloudFailureReason(error)
+        this.offerProblem=reason==='identity_conflict'||reason==='proof'||reason==='login'
+          ?'配对已保留，请在电脑核对当前 DSH 配置和原配对。'
+          :reason==='storage'||reason==='storage_busy'
+          ?'配对已保留，电脑暂时无法读写连接资料。请检查电脑存储后重新检查。'
+          :this.activated?'配对已保留，电脑暂时无法更新连接资料。请保持 DSH 运行，稍后重新检查。'
+          :'配对已保留，电脑正在重新准备连接。请保持 DSH 运行，无需重新配对。'
+        if(!this.activated||!canRecheckRelay(error))throw error
+        failedRefresh=error
+      }
+    }
+    if(this.options.monotonic()>=this.maintainAt){
+      const fast=this.backgroundUntil>this.options.monotonic()&&this.authenticatedPairing===null
+      this.maintainAt=this.options.monotonic()+(fast?5000:30000)
+      try{await this.options.maintain?.(runtime,!!failedRefresh);check();this.relayPending=false}
+      catch(error){this.check(epoch);this.relayPending=true;throw error}
+    }
+    // Preserve the failed publication and its original retry policy even
+    // when independently authorized relay preparation succeeded.
+    if(failedRefresh)throw failedRefresh
   }
   private mutate(owner:number,action:(epoch:number)=>Promise<void>):Promise<CloudPairingView>{
     if(this.owner!==owner)return Promise.reject(Error('cloud_pairing_page_changed'))
@@ -425,7 +482,8 @@ export class CloudPairingHost {
     this.retirementRefresh=false
     this.stopBackground?.();this.stopBackground=null;this.backgroundUntil=0
     this.lastDiagnostic=this.diagnostic();this.epoch++;this.abort?.abort();this.runtime?.close();this.runtime=null;this.flow=null
-    this.activated=false;this.refreshAt=0;this.maintainAt=0;this.work=null;this.pollAt=0
+    this.activated=null;this.offerProblem=null;this.relayPending=false;this.checkpointAt=null
+    this.refreshAt=0;this.maintainAt=0;this.work=null;this.pollAt=0
     this.owner=null;this.entryOwner=null;this.entryCycle=0
     this.authenticatedPairing=null;this.entryProblem=null
     this.servicePause=null;this.serviceClaimAt=0

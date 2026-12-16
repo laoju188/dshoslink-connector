@@ -190,11 +190,21 @@ export class CloudDesktopVault {
       await this.prepareConflict.write(this.prepareConflictDigest(record,attemptId),old,guard)
     })
   }
-  loadRelayKey(expected:CloudDesktopRecord):Promise<CloudRelayPrivateKey>{
+  loadRelayKey(expected:CloudDesktopRecord,recheck?:CloudPayload):Promise<CloudRelayPrivateKey>{
     return this.held(async guard=>{
       await this.assertRetirementComplete(guard)
       const record=await this.file.read(guard)
       if(JSON.stringify(record)!==JSON.stringify(expected)||!record?.savedReplyText)throw Error('cloud_pairing_source_changed')
+      if(recheck){
+        // Refresh did not complete. Require the existing active registry under
+        // the same lease as the sealed identity and key. Never repair it here.
+        const legacy=await this.legacy(guard);guard.assertHeld();assertCloudLegacy(record,legacy)
+        const registry=legacy.registry,computer=recheck.computer as CloudPayload,body=recheck.body as CloudPayload
+        const member=registry?.members.find(m=>m.platform==='dsh')
+        if(!record.relayKeyId||!registry||registry.accountBindingId!==computer.accountBindingId||
+          registry.registrationGeneration!==computer.registrationGeneration||member?.pairingState!=='active'||
+          member.keyGeneration!==body.memberKeyGeneration)throw Error('cloud_pairing_registry_scope')
+      }
       const old=await this.relayKey.read(guard)
       if(old){if(old.pairingId!==record.desktop.pairingId||record.relayKeyId!==undefined&&old.keyId!==record.relayKeyId)throw Error('cloud_pairing_relay_key_changed');return old}
       if(record.relayKeyId!==undefined)throw Error('cloud_pairing_relay_key_missing')

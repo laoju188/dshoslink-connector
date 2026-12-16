@@ -6,7 +6,7 @@ import { CloudDesktopPairing } from './cloud-pairing-client.js'
 import { CloudDesktopVault, type CloudDesktopVaultOptions } from './cloud-pairing-vault.js'
 import { cloudHistoricalReply, type CloudDesktopRecord } from './cloud-pairing-record.js'
 import { cloudBindingReceipt, readCloudCurrent } from './cloud-pairing-current.js'
-import { cloudSign, cloudDigest, type CloudPayload, type CloudRequest } from './cloud-pairing-contract.js'
+import { cloudSign, cloudDigest, cloudFields, type CloudPayload, type CloudRequest } from './cloud-pairing-contract.js'
 import { registrationPrivateKey } from './dsh-registration-contract.js'
 import { postCloudPairing } from './cloud-pairing-http.js'
 import type { PairingTrustStore } from './pairing-trust-store.js'
@@ -177,6 +177,7 @@ export class CloudDesktopRuntime {
       if(controller.signal.aborted||this.mono()-started>=8000)throw Error('cloud_pairing_response_expired')
       clearTimeout(timer);const received=this.mono();operation='verify_response'
       const current=readCloudCurrent(text,request,receipt,this.options.trust,this.now())
+      if(offer&&cloudDigest(current.connection)!==cloudDigest(payload.offer))throw Error('cloud_pairing_publish_proof')
       this.observe(stage,'completed');stage='desktop_activation';this.observe(stage,'started')
       const assertFresh=()=>{this.check();if(controller.signal.aborted||this.mono()-received>=20000||this.now()>=(current.expiresAt as number))throw Error('cloud_pairing_current_expired')}
       assertFresh();await this.vault.activate(record,request,text,this.now,assertFresh,trustStore,invalidatePrevious);assertFresh()
@@ -185,6 +186,20 @@ export class CloudDesktopRuntime {
       const failure=timedOut&&!this.closed?new Error('cloud_pairing_timeout',{cause:error}):error
       this.observe(stage,stage==='desktop_activation'?'failed':'unknown',failure,stage==='desktop_activation'?undefined:operation);throw failure
     }finally{clearTimeout(timer);controller.abort();this.controller=null;this.connecting=false}
+  }
+  /** Only the current binding's signed connect result is eligible for reuse.
+   * The offer is routing data, never authority to install a key or open a session. */
+  matchingOfferRefreshMs(current:CloudPayload,desired:CloudPayload):number{
+    this.check()
+    const now=this.now()
+    if(typeof current.expiresAt!=='number'||now>=current.expiresAt)throw Error('cloud_pairing_current_expired')
+    const prior=current.connection
+    if(!cloudFields(prior,['revision','issuedAt','expiresAt','ca','leaf','pin','candidates','relayKey']))return 0
+    const {revision,issuedAt,expiresAt,...published}=prior
+    if(!Number.isSafeInteger(revision)||(revision as number)<1||typeof issuedAt!=='number'||!Number.isSafeInteger(issuedAt)||
+      issuedAt>now||expiresAt!==issuedAt+300000||now>=expiresAt||
+      cloudDigest(published)!==cloudDigest(desired))return 0
+    return Math.max(0,issuedAt+120000-now)
   }
   async relayPublicKey():Promise<CloudRelayKey>{
     this.check();if(!this.record?.savedReplyText)throw Error('cloud_pairing_saved_proof_missing')
@@ -211,10 +226,16 @@ export class CloudDesktopRuntime {
       throw error
     }finally{clearTimeout(timer);controller.abort();if(this.controller===controller)this.controller=null}
   }
-  async provisionRelay(trustStore:PairingTrustStore,rootStore:RelayRootKeyStore,credentialStore:RelayConnectorCredentialStore):Promise<void>{
+  async provisionRelay(trustStore:PairingTrustStore,rootStore:RelayRootKeyStore,credentialStore:RelayConnectorCredentialStore,recheck=false):Promise<void>{
     this.check();if(this.connecting)throw Error('cloud_pairing_busy');this.connecting=true
     let operation:CloudDiagnosticStep['operation']='read_relay'
     try{
+      if(recheck){
+        const record=this.record,trust=trustStore.read()
+        if(!record?.savedReplyText||!record.relayKeyId||record.journal?.last?.state==='revoked'||
+          trust?.status!=='active'||trust.pairingId!==record.desktop.pairingId||
+          trust.mobilePublicKeyRaw!==record.journal?.last?.mobilePublicKey)throw Error('cloud_pairing_local_binding_changed')
+      }
       const current=await this.relayRequest('relay-read'),relay=current.relay as {state:string;packet:CloudRelayPacket|null}
       if(!relay.packet||relay.state==='acknowledged')return
       this.observe('relay_bootstrap','started')
@@ -227,7 +248,7 @@ export class CloudDesktopRuntime {
         return binding
       }
       if(!reauthorize())throw Error('cloud_pairing_current_expired')
-      operation='read_relay_key';const key=await this.vault.loadRelayKey(this.record!);if(!reauthorize())throw Error('cloud_pairing_current_expired')
+      operation='read_relay_key';const key=await this.vault.loadRelayKey(this.record!,recheck?current:undefined);if(!reauthorize())throw Error('cloud_pairing_current_expired')
       operation='decrypt_relay';const secrets=decryptCloudRelayPacket(key,relay.packet,current,this.now())
       try{
         operation='save_relay_root';const root=await rootStore.provision(secrets.root,binding,reauthorize)

@@ -57,13 +57,18 @@ function parse(body: string, mobile = false): Request | undefined {
     if (value.protocolVersion !== 1) return
     const count = Object.keys(value).length
     if (value.action === 'get' && count === 2) return { action: 'get' }
-    if ((value.action === 'view' || value.action === 'leave' || value.action === 'validate')
+    if ((value.action === 'view' || value.action === 'leave' || value.action === 'validate' || (!mobile && value.action === 'refresh-account'))
       && typeof value.sessionId === 'string' && value.sessionId.length > 0 && value.sessionId.length <= 192
       && !/[\u0000-\u001f\u007f]/.test(value.sessionId)
       && typeof value.viewId === 'string' && validTaskOperationId(value.viewId)) {
       const version = mobile && value.action !== 'leave' && value.offerTextVersion === 2 ? { offerTextVersion: 2 as const } : undefined
       const key = { sessionId: value.sessionId, viewId: value.viewId, ...version }
       const viewFieldCount = version ? 5 : 4
+      if (value.action === 'refresh-account') {
+        if (count !== 5 || typeof value.refreshId !== 'string' ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.refreshId)) return
+        return { action: 'refresh-account', ...key, refreshId: value.refreshId }
+      }
       if (value.action === 'validate' && count === viewFieldCount + 1 && typeof value.offerId === 'string'
         && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.offerId)) {
         return { action: 'validate', ...key, offerId: value.offerId }

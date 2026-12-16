@@ -32,6 +32,10 @@ export class RecommendationRuntimeDiagnostics {
 
   get enabled(): boolean { return !this.closed && this.rows < MAX_ROWS && performance.now() < this.expires }
 
+  identity(result: 'signed-out' | 'watch-error' | 'refresh' | 'profile-ready' | 'profile-unavailable' | 'ready' | 'missing' | 'read-error'): void {
+    this.write({ stage: 'identity', result })
+  }
+
   begin(): number | undefined {
     if (this.enabled && this.attempts < MAX_ATTEMPTS) return ++this.attempts
   }

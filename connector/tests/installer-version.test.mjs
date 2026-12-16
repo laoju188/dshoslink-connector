@@ -41,7 +41,7 @@ test('manager continues rejecting floating or wrong package specs before install
   }
 })
 
-for(const version of ['0.3.2','0.3.1','0.3.0','0.2.21','0.2.20','0.2.19','0.2.16','0.2.15','0.2.14','0.2.5','0.2.4','0.2.3','0.2.2','0.2.1','0.2.0','0.1.19','0.1.18','0.1.17','0.1.16','0.1.15','0.1.14','0.1.13','0.1.12'])test(`the previously published ${version} remains recognized as historical configuration`, () => {
+for(const version of ['0.3.4','0.3.3','0.3.2','0.3.1','0.3.0','0.2.21','0.2.20','0.2.19','0.2.16','0.2.15','0.2.14','0.2.5','0.2.4','0.2.3','0.2.2','0.2.1','0.2.0','0.1.19','0.1.18','0.1.17','0.1.16','0.1.15','0.1.14','0.1.13','0.1.12'])test(`the previously published ${version} remains recognized as historical configuration`, () => {
   const result = invoke(`if ('${version}' -cnotin $PreviousConnectorVersions) { throw 'Published version missing' }`)
   assert.equal(result.status, 0, result.stderr)
 })
