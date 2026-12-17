@@ -12,6 +12,7 @@ const reasons = {
   'package-compatibility-unknown': '暂时无法确认安装包与当前 DSH 是否兼容，已停止自动处理。请查看插件页面的升级步骤。',
   'upgrade-protocol-unsupported': '新版需要更新的安装工具，请按插件页面的升级步骤进行更新。',
   'previous-package-unavailable': '暂时找不到上一版安装包，尚未替换插件，请使用原升级方式。',
+  'registry-upgrade-required': '当前插件来自 npm，未替换。请在 DSH 插件管理中按原来源更新，重开后核对版本。',
   'previous-package-changed': '当前插件文件与安装包不一致。为保护已有文件，已停止自动更新，请使用原升级方式。',
   'profile-changed': '安装环境在更新过程中发生变化，已停止自动处理。请在桌面插件管理中检查。',
   'no-new-version': '目前没有更新的正式版本。',

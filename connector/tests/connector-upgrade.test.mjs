@@ -21,6 +21,19 @@ function fixture(overrides={}) {
   return {io,runner,calls,saved,setCurrent:value=>{current={...current,...value};}};
 }
 async function finish(f){f.runner.start();await f.runner.pending;return f.runner.snapshot();}
+test('registry installs keep their official update route without removal or local rollback',async()=>{
+  for(const source of ['@dshos-link/connector@0.2.4','@dshos-link/connector@^0.2.4','@dshos-link/connector@latest']){
+    const f=fixture();
+    f.setCurrent({source});
+    f.io.backup=async()=>{f.calls.push('backup');};
+    const result=await finish(f);
+    assert.equal(result.reason,'registry-upgrade-required');
+    assert.equal(result.phase,'failed');
+    assert.equal(result.canRecover,false);
+    assert.deepEqual(f.calls,[]);
+    assert.equal((await f.io.current()).source,source);
+  }
+});
 test('one click prepares both archives before removing, then verifies actual runtime',async()=>{
   const f=fixture();f.io.backup=async()=>{f.calls.push('backup');return {version:'0.2.4'};};f.io.download=async()=>{f.calls.push('download');return {version:'0.2.5'};};
   assert.equal((await finish(f)).phase,'succeeded');assert.deepEqual(f.calls,['backup','download','remove','install:0.2.5']);

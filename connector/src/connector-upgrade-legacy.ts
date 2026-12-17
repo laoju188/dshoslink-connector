@@ -1,3 +1,6 @@
+// The same 0.1.8 archive was shipped by connectors 0.3.3, 0.3.4 and 0.3.5.
+export const HELPER_018_ARCHIVE = '15019a271233294774941062eb9dc24e3847bae512d31aea07ce4ce316f564bf'
+
 /** Exact installed files from the public connector archives. Each alternative must match as a whole. */
 const helper012 = {
   "package.json": "edbbcc5e9db13db885f154179447fe863b50909c02dc6a9d04e9a71f1609b9c7",
@@ -53,6 +56,15 @@ export const KNOWN_LEGACY_HELPERS: Readonly<Record<string, readonly Readonly<Rec
     "client.js": "7133e5556a9f396eb0b0df91300ad4847e94d94c2810350be4bb7144166dafe1",
     "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
     "THIRD_PARTY_NOTICES.md": "d7d260e63f348bfd637c0fad62973db89bacde25864772a7b951ace1a1178e05"
+  }],
+  "0.1.8": [{
+    "package.json": "d663a50d2473db0dcc4ea58b2237a1decd0472b7ca0217cf4e5c2dce5d0d68b0",
+    "cordis.patch.yml": "651e8bebac518a651547a025f3da5739c5ac641ebb64e5887aa8af1064648c7d",
+    "index.js": "dc45cbb6b3b0db279c3fbddebcbe0f7f4da56601c02b4daa77ef25032ed0d5ad",
+    "typert.js": "4daffc87b22087a2deb01811a93958963b9f6efdd8368f759231c7a45b2afca5",
+    "client.js": "e579939bb3fb7715390e5dd1505893dcb11278880692f0457b8900ad759ba628",
+    "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
+    "THIRD_PARTY_NOTICES.md": "aa21c04cbf8a332d168362cf794fd5b1dfe74c0a92f40a2dcb6925d22be4d3e0"
   }],
   "0.1.7": [{
     "package.json": "8651e8122bbcd414d76b37782baf8817fd9bc67ed4aa14f904e6714ebf437bcf",

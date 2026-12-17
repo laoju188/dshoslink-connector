@@ -363,6 +363,10 @@ test('the model decision admits one editable plain-text message or an explicit b
         const figures = JSON.parse(options.messages[0].content[0].text).turns
         assert.deepEqual(figures.map(turn => turn.user), [earlier, current])
         assert.deepEqual(figures.map(turn => turn.assistant), ['EARLIER_ANSWER', 'CURRENT_ANSWER'])
+        assert.match(options.system, /以最后一轮用户的目标和本轮实际回复为准/)
+        assert.match(options.system, /话题改变时.*不要续写旧任务/)
+        assert.match(options.system, /允许多行/)
+        assert.deepEqual(figures.map(turn => turn.current), [undefined, true])
         assert.equal(options.maxTokens, 256)
         if (raw) {
           yield { type: 'block-start', blockType: 'text' }
@@ -389,5 +393,38 @@ test('the model decision admits one editable plain-text message or an explicit b
       ...(expected === 'quality-rejected' ? ['qualityReason'] : []), 'result', 'selectedTurnOffsets', 'source', 'systemBytes', 'userExcerptCount'])
     assert.deepEqual(probe[0].selectedTurnOffsets, [-1, 0])
     assert.doesNotMatch(JSON.stringify(probe), /CURRENT_|EARLIER_|备份日期|讲座时段/)
+  }
+})
+
+test('do not turn a quoted assistant response or a pause into a new user message', async () => {
+  const picture = '只看本条附图。请按从左到右的顺序说出三个色块的颜色，回复格式为“F36LAN1Z 颜色 颜色 颜色”。看不到图请回复“F36LAN1Z 未读取”。不要用工具，不操作电脑。'
+  const colors = 'F36LAN1Z 黄色 蓝色 红色'
+  for (const [userText, draft, keep = false] of [
+    [picture, 'F36LAN1Z 未读取'], [picture, '“F36LAN1Z 未读取”。'], [picture, 'F36LAN1Z 颜色 颜色 颜色'],
+    ['如果失败，请回答「无法读取」。', '无法读取。'], ['If unavailable, reply with "Unable to read".', 'Unable to read'],
+    ['先暂停。', '改成三条简短的提示。'],
+    [picture, '如果没有图片，为什么要回复“F36LAN1Z 未读取”？', true],
+    ['我会回复“周一见”。', '周一见', true],
+    ['先暂停背景音乐。', '改成三条简短的提示。', true],
+    ['请整理一张颜色表。', '再加一列色号。', true],
+  ]) {
+    let calls = 0
+    const llm = { async prepareCall(config) {
+      return { config, async *stream() {
+        calls++
+        yield { type: 'block-start', blockType: 'text' }
+        yield { type: 'text-delta', text: draft }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } }
+    } }
+    const abort = new AbortController().signal
+    const run = await prepareOfficialRecommendation(llm, async () => true)({
+      origin: { model: 'fixture' }, userText, answerText: colors,
+      recentTurns: [{ user: '只回复“再加一列色号。”', assistant: '好的' }],
+    }, abort)
+    const reply = await run(abort)
+    assert.equal(calls, 1)
+    assert.equal(reply.terminal, true)
+    assert.equal(reply.text, keep ? draft : undefined, draft)
   }
 })

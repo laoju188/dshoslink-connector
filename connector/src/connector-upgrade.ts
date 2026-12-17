@@ -1,19 +1,55 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync, openSync, fsyncSync, closeSync, renameSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync, openSync, fsyncSync, closeSync, renameSync, readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import type { ConnectorUpdateCheck } from './connector-update.js'
 import { readRuntimeDshVersion } from './runtime-version.js'
 import { assertUpgradePreflight, UpgradePreflightError } from './connector-upgrade-preflight.js'
 import { helperCanMigrate, inactiveHelperCanMigrate, isKnownLegacyHelper, withInactiveHelperLock, type HelperCoordinator } from './connector-upgrade-helper.js'
+import { HELPER_018_ARCHIVE } from './connector-upgrade-legacy.js'
 import { supportsInAppUpgrade, UPGRADE_HELPER_VERSION } from './connector-upgrade-policy.js'
 
 export type UpgradeStart = { started: boolean; reason: string }
 type UpgradeService = { start(): unknown; helperVersion?: string; coordinator?: HelperCoordinator }
-type Bundle = {name:string;version?:string;enabled:boolean;error?:unknown}
+type Bundle = {name:string;source?:string;version?:string;enabled:boolean;error?:unknown}
 type Manager = { listBundles(): Bundle[]|Promise<Bundle[]>;
   installBundle(spec:string, options:{enabled:boolean;saveExact:boolean;requestId:string}):Promise<{application:string}> }
 const NAME='@dshos-link/connector-updater'
+// Match the registered helper archive as well as all installed files. A registry
+// connector also installs its independent helper from a local file spec.
+function canReplaceHelper(dir: string, bundle: Bundle): boolean {
+  if (bundle.version !== '0.1.8') return isKnownLegacyHelper(dir, bundle.version)
+  try {
+    // RC3 reports the previous helper as installed but incompatible. Do not
+    // treat other manager errors or an unowned listing as a migration request.
+    const error = typeof bundle.error === 'string' ? bundle.error : (bundle.error as {code?:string}|undefined)?.code
+    if (bundle.error && error !== 'incompatible-version') return false
+    const installed = join(dir, 'node_modules', NAME)
+    if (!lstatSync(installed).isDirectory() || readdirSync(installed).length !== 7) return false
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+    const spec = manifest.dependencies?.[NAME]
+    if (typeof spec !== 'string' || !spec.startsWith('file:') || !spec.endsWith('.tgz')
+      || !Array.isArray(manifest.dsh?.profile?.bundles) || !manifest.dsh.profile.bundles.includes(NAME)) return false
+    const path = resolve(dir, spec.slice(5))
+    if (!bundle.source?.startsWith('file:') || resolve(dir, bundle.source.slice(5)) !== path) return false
+    const stat = lstatSync(path)
+    return stat.isFile() && !stat.isSymbolicLink() && stat.size <= 1024 * 1024
+      && createHash('sha256').update(readFileSync(path)).digest('hex') === HELPER_018_ARCHIVE
+      && isKnownLegacyHelper(dir, bundle.version)
+  } catch { return false }
+}
+
+function helperAbsent(dir: string): boolean {
+  try {
+    // A dangling link or an unreadable installation is not an empty slot.
+    if (lstatSync(join(dir, 'node_modules', NAME), { throwIfNoEntry: false })) return false
+    const file = join(dir, 'package.json')
+    if (!existsSync(file)) return true
+    const manifest = JSON.parse(readFileSync(file, 'utf8'))
+    return !Object.hasOwn(manifest.dependencies ?? {}, NAME) && !manifest.dsh?.profile?.bundles?.includes(NAME)
+  } catch { return false }
+}
+
 /** Bootstrap once, on an owner click. The independent bundle owns all subsequent connector replacement. */
 export class ConnectorUpgrade {
   private pending:Promise<UpgradeStart>|undefined
@@ -46,17 +82,20 @@ export class ConnectorUpgrade {
       // never another replacement or a claim that the new helper is running.
       if(bundle?.enabled&&!bundle.error&&bundle.version===UPGRADE_HELPER_VERSION)return {started:false,reason:'restart-required'}
       const oldService=service,coordinator=oldService.coordinator
-      if(!bundle?.enabled||bundle.error||!coordinator||!isKnownLegacyHelper(profile.dir,bundle.version)
+      if(!bundle?.enabled||bundle.error||!coordinator||!canReplaceHelper(profile.dir,bundle)
         ||(service.helperVersion!==undefined&&service.helperVersion!==bundle.version))return {started:false,reason:'updater-not-ready'}
       if(!helperCanMigrate(coordinator))return {started:false,reason:'updater-not-ready'}
       // A loaded helper may never have run an upgrade. Its official writer lock
       // requires the parent directory, but no journal should be invented here.
       mkdirSync(join(profile.dir,'.dshos-link','plugin-updater-v1'),{recursive:true})
+      const oldVersion=bundle.version
       const migrated=await coordinator.io.exclusive(async()=>{
+        const current=(await manager.listBundles()).find(b=>b.name===NAME)
         await check()
         // Cordis may return a fresh context proxy on each lookup; the owned
         // coordinator identifies the service generation, not proxy identity.
-        if((this.ctx.get('dshosUpgrade') as UpgradeService|undefined)?.coordinator!==coordinator||!helperCanMigrate(coordinator)||!isKnownLegacyHelper(profile.dir,bundle.version))return 'updater-not-ready'
+        if((this.ctx.get('dshosUpgrade') as UpgradeService|undefined)?.coordinator!==coordinator||!helperCanMigrate(coordinator)
+          ||!current?.enabled||current.error||current.version!==oldVersion||!canReplaceHelper(profile.dir,current))return 'updater-not-ready'
         const result=await this.installHelper(manager,profile.dir)
         return result.application==='applied'?'':result.application==='restart-required'?'restart-required':'updater-not-ready'
       })
@@ -66,20 +105,24 @@ export class ConnectorUpgrade {
     }
     if(!service){
       const bundle=(await manager.listBundles()).find(b=>b.name===NAME)
-      let result:{application:string}
-      if(bundle){
-        if(!bundle.enabled||!isKnownLegacyHelper(profile.dir,bundle.version))return {started:false,reason:'updater-not-ready'}
-        result=await withInactiveHelperLock(profile.dir,async()=>{
-          await check()
-          const current=(await manager.listBundles()).find(b=>b.name===NAME)
-          if(this.ctx.get('dshosUpgrade')||!current?.enabled||current.version!==bundle.version||!inactiveHelperCanMigrate(profile.dir)||!isKnownLegacyHelper(profile.dir,current.version))return {application:'failed'}
-          return this.installHelper(manager,profile.dir)
-        })
-      }else { await check(); result=await this.installHelper(manager,profile.dir) }
+      const oldVersion=bundle?.version
+      if(bundle&&(!bundle.enabled||!canReplaceHelper(profile.dir,bundle)))return {started:false,reason:'updater-not-ready'}
+      const result=await withInactiveHelperLock(profile.dir,async()=>{
+        const current=(await manager.listBundles()).find(b=>b.name===NAME)
+        await check()
+        if(this.ctx.get('dshosUpgrade')||!inactiveHelperCanMigrate(profile.dir))return {application:'failed'}
+        if(bundle ? !current?.enabled||current.version!==oldVersion||!canReplaceHelper(profile.dir,current)
+          : current||!helperAbsent(profile.dir))return {application:'failed'}
+        return this.installHelper(manager,profile.dir)
+      })
       if(result.application!=='applied')return {started:false,reason:result.application==='restart-required'?'restart-required':'updater-not-ready'}
       service=this.ctx.get('dshosUpgrade') as UpgradeService|undefined
     }
     if(!service || service.helperVersion!==UPGRADE_HELPER_VERSION)return {started:false,reason:'updater-not-ready'}
+    // Keep helper migration independent. A previously loaded helper may still
+    // replace a registry source with a local archive when starting a new job.
+    const connector=(await manager.listBundles()).find(b=>b.name==='@dshos-link/connector')
+    if(connector?.source?.startsWith('@dshos-link/connector@'))return {started:false,reason:'registry-upgrade-required'}
     await check()
     const result=await service.start() as {phase?:string}|undefined
     if(result?.phase==='recovery-unavailable')return {started:false,reason:'journal-unavailable'}

@@ -382,7 +382,7 @@ async function observedFixture(t, version) {
   return f
 }
 
-for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) test(`${version} stored observations use the host permission view and always release without granting control`, async t => {
+for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3']) test(`${version} stored observations use the host permission view and always release without granting control`, async t => {
   const f = await observedFixture(t, version)
   for (const [preset, sandbox, approval, mode] of [
     ['read-only', 'read-only', 'ask', 'manual'], ['workspace-write', 'workspace-write', 'ask', 'manual'],
@@ -404,7 +404,7 @@ for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) test(`${version} stored obse
     assert.equal(count,f.inspections)
   }
 })
-for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) test(`${version} stored permission projections fail closed when absent, stale or uncertain`, async t => {
+for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3']) test(`${version} stored permission projections fail closed when absent, stale or uncertain`, async t => {
   const f = await observedFixture(t, version)
   for (const modify of [() => { f.row.error = true }, () => { f.row.error = false; f.row.registered = false },
     () => { f.row.registered = true; f.projections.asOfSeq-- }, () => { f.projections.asOfSeq++; delete f.projections.values.permissions }]) {
@@ -415,7 +415,7 @@ for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) test(`${version} stored perm
     assert.equal(f.inspections, f.releases)
   }
 })
-for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) test(`${version} rejects a live transition, changed directory and cancellation while awaiting the observation`, async t => {
+for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3']) test(`${version} rejects a live transition, changed directory and cancellation while awaiting the observation`, async t => {
   const f = await observedFixture(t, version)
   f.lease.source = 'live'
   assert.equal((await f.send()).status,403)

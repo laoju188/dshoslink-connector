@@ -1,6 +1,6 @@
 {
   "name": "@dshos-link/connector",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "DSHOS Link connector for the official DeepSeek Harness on Windows.",
   "type": "module",
   "bin": {
@@ -68,7 +68,7 @@
   "packageManager": "pnpm@11.7.0",
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/build-client.mjs && node scripts/build-image-prepare.mjs && node scripts/build-updater.mjs && node scripts/build-guarded-auto.mjs",
-    "test": "tsc -p tsconfig.json && node scripts/build-client.mjs && node scripts/build-image-prepare.mjs && node scripts/build-updater.mjs && node scripts/build-guarded-auto.mjs && tsc -p tsconfig.test.json && node --test .test/tests/*.test.js tests/connector-upgrade.test.mjs tests/license-notices.test.mjs tests/link-diagnostic-reporter.test.mjs tests/npm-cli.test.mjs ../patches/dsh-deepseek-balance/balance-api.test.mjs tests/pause-network-resume.test.mjs tests/installer-version.test.mjs tests/cloud-current-deadlines.test.mjs tests/cloud-publish-auth-ready.test.mjs tests/cloud-refresh-recovery.test.mjs tests/cloud-refresh-relay.test.mjs tests/account-total-balance.test.mjs tests/session-auto-review.test.mjs tests/role-catalog.test.mjs tests/recommendation-history.test.mjs tests/recommendation-account.test.mjs tests/recommendation-dock.test.mjs tests/updater-client-injection.test.mjs",
+    "test": "tsc -p tsconfig.json && node scripts/build-client.mjs && node scripts/build-image-prepare.mjs && node scripts/build-updater.mjs && node scripts/build-guarded-auto.mjs && tsc -p tsconfig.test.json && node --test .test/tests/*.test.js tests/connector-upgrade.test.mjs tests/license-notices.test.mjs tests/link-diagnostic-reporter.test.mjs tests/npm-cli.test.mjs ../patches/dsh-deepseek-balance/balance-api.test.mjs tests/pause-network-resume.test.mjs tests/installer-version.test.mjs tests/cloud-current-deadlines.test.mjs tests/cloud-publish-auth-ready.test.mjs tests/cloud-refresh-recovery.test.mjs tests/cloud-refresh-relay.test.mjs tests/account-total-balance.test.mjs tests/session-auto-review.test.mjs tests/role-catalog.test.mjs tests/recommendation-history.test.mjs tests/recommendation-account.test.mjs tests/recommendation-dock.test.mjs tests/updater-client-injection.test.mjs tests/recommendation-topic.test.mjs",
     "prepack": "node scripts/write-third-party-notices.mjs --check && node scripts/verify-balance-payload.mjs && node scripts/verify-build-output.mjs",
     "release:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/windows/Build-WindowsRelease.ps1",
     "test:balance-manager": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-balance-manager.test.ps1",
@@ -122,7 +122,8 @@
       "0.2.2-rc.3",
       "0.2.2-rc.5",
       "0.3.0-rc.1",
-      "0.3.0-rc.2"
+      "0.3.0-rc.2",
+      "0.3.0-rc.3"
     ]
   },
   "private": true

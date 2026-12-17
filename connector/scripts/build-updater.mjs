@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { KNOWN_LEGACY_HELPERS } from '../src/connector-upgrade-legacy.ts';
+import { HELPER_018_ARCHIVE, KNOWN_LEGACY_HELPERS } from '../src/connector-upgrade-legacy.ts';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -17,7 +17,7 @@ await build({ entryPoints:['updater/src/client.jsx'], outfile:`${dir}/client.js`
 const manifest = {name:'@dshos-link/connector-updater',version:UPGRADE_HELPER_VERSION,private:true,type:'module',main:'./index.js',exports:{'.':'./index.js','./client':'./client.js','./typert':'./typert.js','./package.json':'./package.json'},
   description:'Local DSHOS Link upgrade coordinator. Bundled with connector; not a cloud service.',
   dsh:{bundle:{patch:'./cordis.patch.yml'},client:{inject:['@deepseek-ai/dsh-api-gateway','@deepseek-ai/dsh-client-runtime'],platform:'web'}},
-  peerDependencies:{'@deepseek-ai/cordis':'~4.0.5 || ~4.1.0 || 4.2.0-alpha.2 || 4.2.0','@deepseek-ai/dsh-atomic-write':UPGRADE_HOST_VERSIONS.join(' || '),'@deepseek-ai/dsh-app-boot':UPGRADE_HOST_VERSIONS.join(' || '),react:connectorManifest.peerDependencies.react},
+  peerDependencies:{'@deepseek-ai/cordis':'~4.0.5 || ~4.1.0 || 4.2.0-alpha.2 || 4.2.0 || 4.2.1','@deepseek-ai/dsh-atomic-write':UPGRADE_HOST_VERSIONS.join(' || '),'@deepseek-ai/dsh-app-boot':UPGRADE_HOST_VERSIONS.join(' || '),react:connectorManifest.peerDependencies.react},
   peerDependenciesMeta:Object.fromEntries([...peer,'react'].map(name=>[name,{optional:true}]))};
 writeFileSync(`${dir}/package.json`, JSON.stringify(manifest, null, 2));
 writeFileSync(`${dir}/cordis.patch.yml`, '- insert:\n    - id: dshos-link-connector-updater\n      name: "@dshos-link/connector-updater"\n');
@@ -38,6 +38,18 @@ const sourceFiles=['scripts/build-updater.mjs','src/connector-upgrade-preflight.
 const sources=Object.fromEntries(sourceFiles.map(file=>[file,createHash('sha256').update(readFileSync(file)).digest('hex')]));
 writeFileSync('dist/updater-payload.json',JSON.stringify({name:manifest.name,version:manifest.version,sha256:createHash('sha256').update(tgz).digest('hex'),
   installedFiles, previousArchives: {
+    // Exact pre-release 0.1.9 archive shipped with the first RC3 test builds.
+    // The Windows installer also matches every installed file before replacing it.
+    '25c00d6c5b4a7f41ff9ed12194f000b3796769985c7294e61725df517b76c8d2': {
+      "package.json": "10b6380bf3a12b2f229a04674802b93401c4a1f5cc75c4e51b25c8803ae4e390",
+      "cordis.patch.yml": "651e8bebac518a651547a025f3da5739c5ac641ebb64e5887aa8af1064648c7d",
+      "index.js": "5cbcdfe6a95d4bb960c514c3c3c100e1b43a630742bd12de2f296643733532b0",
+      "typert.js": "4daffc87b22087a2deb01811a93958963b9f6efdd8368f759231c7a45b2afca5",
+      "client.js": "e579939bb3fb7715390e5dd1505893dcb11278880692f0457b8900ad759ba628",
+      "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
+      "THIRD_PARTY_NOTICES.md": "3db28f7f45305891e8d3ba51fe46b786e0f29ff4c76eb0d137edd071b4b84c6b"
+    },
+    [HELPER_018_ARCHIVE]: KNOWN_LEGACY_HELPERS['0.1.8'][0],
     // Local rc.2 sync repair, before stale terminal status handling.
     '76e10b0f5b4504b3979d20ac35fde06c97c42b22dfbf16bb7d912df814cbb9c3': {
       "package.json": "d663a50d2473db0dcc4ea58b2237a1decd0472b7ca0217cf4e5c2dce5d0d68b0",

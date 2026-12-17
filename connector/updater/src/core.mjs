@@ -105,6 +105,9 @@ export class UpgradeCoordinator {
         const hostVersion = await this.io.preflight(false);
         const before = await this.io.current();
         if (!before.active || before.version !== before.loadedVersion || !stable(before.version)) throw new UpgradeRefusal('current-not-ready');
+        // Both install and rollback use verified local archives. A registry
+        // install cannot pin these bytes and would lose its native update route.
+        if (before.source?.startsWith(CONNECTOR + '@')) throw new UpgradeRefusal('registry-upgrade-required');
         const target = await this.io.latest();
         if (!newer(target.version, before.version)) throw new UpgradeRefusal('no-new-version');
         // Both exact archives are verified and durably cached before removing anything.

@@ -350,6 +350,7 @@ export function questionApiProxy(value: unknown): DshQuestionApiProxy | undefine
 export class SessionQuestionMonitor implements SessionQuestionSource {
   private readonly pending: Map<string, PendingQuestionRequest> = new Map()
   private readonly inFlight: Set<string> = new Set()
+  private readonly timed = new WeakSet<PendingQuestionRequest>()
   private active: ActiveMonitor | undefined = undefined
   private online = false
 
@@ -371,7 +372,9 @@ export class SessionQuestionMonitor implements SessionQuestionSource {
     const pending = [...this.pending.values()].filter(item => item.sessionId === sessionId)
     const requests = pending.slice(0, MAX_SESSION_QUESTION_REQUESTS).map(item => Object.freeze({
       questionRpcId: item.questionRpcId,
-      questions: item.questions,
+      questions: this.timed.has(item) ? Object.freeze(item.questions.map(q => Object.freeze({
+        ...q, detail: q.detail + ' 本次请求可能过期，请以电脑上的状态为准。',
+      }))) : item.questions,
     }))
     return { requests, truncated: pending.length > requests.length }
   }
@@ -486,6 +489,17 @@ export class SessionQuestionMonitor implements SessionQuestionSource {
       throw new Error('Invalid DSH question envelope')
     }
     const payload = value.payload
+    if (payload.type === 'question/consent-timeout') {
+      // Private carrier event, scoped to the pending consent. Preserve the
+      // original object (including any in-flight claim) and the phone's ID.
+      const pending = this.pending.get(value.rpcId)
+      if (!pending?.consentId || pending.sessionId !== payload.sessionId
+        || typeof payload.timed !== 'boolean' || this.timed.has(pending) === payload.timed) return
+      if (payload.timed) this.timed.add(pending)
+      else this.timed.delete(pending)
+      this.notifyChanged(pending.sessionId)
+      return
+    }
     if (payload.type === 'question/requested') {
       if (!sameFields(Object.keys(payload), ['type', 'sessionId', 'questions'])
         || !validIdentifier(payload.sessionId, MAX_SESSION_ID_CHARS)

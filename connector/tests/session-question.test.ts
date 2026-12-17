@@ -395,6 +395,43 @@ test('handlers fail closed for unauthorized, non-canonical and unsupported input
   assert.equal(answerCalls, 1)
 })
 
+test('a late consent receipt cannot remove a newer card after withdrawal or reconnect', async () => {
+  const api = new FakeQuestionApiProxy()
+  const monitor = new SessionQuestionMonitor()
+  let detach = monitor.attach(api)
+  const approve = 'Allow for this session', reject = 'Deny'
+  const question = 'Allow the agent to directly control your keyboard and mouse?'
+  const q = { id: 'cua-system-input', question, detail: 'Scope', options: [{ label: approve }, { label: reject }],
+    intent: { kind: 'approval', approve, reject, display: { detail: { en: 'Scope' } } } }
+  const request = { rpcId: 'rpc', payload: { type: 'question/requested', sessionId: 's', questions: [q] } }
+  const id = () => monitor.list('s')?.requests[0]?.questions[0]?.id
+  try {
+    api.push(request)
+    await waitFor(() => !!id())
+    const old = [{ id: id()!, selected: ['仅本会话允许'] }]
+    let finish!: () => void
+    api.responseGate = new Promise<void>(resolve => { finish = resolve })
+    const late = monitor.answer('s', 'rpc', old)
+    api.push({ rpcId: 'withdraw', payload: { type: 'question/resolved',
+      sessionId: 's', questionRpcId: 'rpc', outcome: 'cancelled' } })
+    await waitFor(() => !id())
+    detach()
+    const next = new FakeQuestionApiProxy()
+    detach = monitor.attach(next)
+    next.push(request)
+    await waitFor(() => !!id())
+    const replacement = id()!
+    assert.notEqual(replacement, old[0].id)
+    finish()
+    assert.equal(await late, 'conflict')
+    assert.equal(id(), replacement)
+    assert.equal(await monitor.answer('s', 'rpc', old), 'invalid')
+    assert.equal(await monitor.answer('s', 'rpc', [{ id: replacement, selected: ['拒绝'] }]), 'accepted')
+    assert.equal(api.responses.length, 1)
+    assert.equal(next.responses.length, 1)
+  } finally { detach() }
+})
+
 test('unsupported computer access prompts cannot interrupt another human question or accept an answer', async () => {
   const api = new FakeQuestionApiProxy()
   const monitor = new SessionQuestionMonitor()

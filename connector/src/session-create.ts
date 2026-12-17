@@ -63,6 +63,7 @@ function validPresetId(value: unknown): value is string {
 // Built-in IDs and Chinese labels match the host's agent-preset display map.
 // This supplies labels only: the roster and availability still come from DSH.
 const BUILT_IN_PRESET_LABELS = new Map([
+  ['chat', { name: '聊天模式', description: '按需联网搜索、阅读链接后作答，不读写文件，也不运行命令。' }],
   ['standard', { name: '标准模式', description: '适合日常编程、文档处理和资料整理。' }],
   ['ptc', { name: 'PTC 模式', description: '适合批量调用工具、整理和汇总结果。' }],
   ['minimal', { name: '极简模式', description: '使用终端和图片读取工具，适合简洁任务。' }],

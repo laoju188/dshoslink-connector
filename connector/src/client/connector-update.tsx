@@ -37,8 +37,10 @@ export function ConnectorUpdateNotice({ remote, floating = false }: {
         setUpgradeMessage('更新已开始，请查看更新进度。')
       }else {
         const reason=result.ok?result.value.reason:''
+        if(reason==='registry-upgrade-required')setInstructions(false)
         if(['host-not-supported','host-api-unavailable','updater-not-ready'].includes(reason))setInstructions(true)
         setUpgradeMessage(reason==='restart-required'?'升级组件已安装，请正常退出 DSH 后重新打开，再点击立即更新。'
+          :reason==='registry-upgrade-required'?'当前插件来自 npm，未替换。请在 DSH 插件管理中按原来源更新，重开后核对版本。'
           :reason==='host-not-supported'||reason==='host-api-unavailable'?'已发现新版，但当前 DSH 暂不支持在页面内安装。请按下方步骤升级，原配对和会话会保留。'
           :reason==='host-changed'||reason==='profile-changed'?'DSH 环境发生变化，已停止自动更新。请重新打开桌面后再检查。'
           :reason==='updater-not-ready'?'升级组件暂不可用，请查看下方升级步骤；已有资料会保留。'

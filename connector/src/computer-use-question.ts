@@ -1,10 +1,25 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 // DSH asks these questions on the human-answer channel, separate from tool approvals.
 type ComputerUsePrompt = { kind: 'application'; name: string } | { kind: 'system-input' }
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// dsh-v0.3.0-rc.3, cua/src/first-use.ts: match both exact host-only detail strings
+// (standard and macOS) without shipping a second copy of the introduction.
+const introductionDetails = new Set([
+  'c0c0d8f4ac0acddf8f7242a79b4d2b770d4a75392b65b817eb12740d7b09035b',
+  'aae82fdd28e57d39667bcd24c8d584d7e762f72435133449b133312ac12daaa7',
+])
+
+function isIntroduction(q: Record<string, unknown>): boolean {
+  return q.id === 'cua-first-use' && q.intent === undefined && q.multiSelect !== true
+    && q.question === 'New feature: computer use' && typeof q.detail === 'string'
+    && Array.isArray(q.options) && q.options.length === 1 && record(q.options[0])
+    && q.options[0].label === 'Got it'
+    && introductionDetails.has(createHash('sha256').update(q.detail).digest('hex'))
 }
 
 function isConsent(value: unknown): boolean {
@@ -15,7 +30,9 @@ function isConsent(value: unknown): boolean {
 
 // Undefined means an ordinary question batch. Null leaves unfamiliar or mixed approvals with DSH.
 export function computerUsePrompt(questions: unknown): ComputerUsePrompt | null | undefined {
-  if (!Array.isArray(questions) || !questions.some(isConsent)) return undefined
+  if (!Array.isArray(questions)) return undefined
+  if (questions.some(q => record(q) && isIntroduction(q))) return null
+  if (!questions.some(isConsent)) return undefined
   const q: unknown = questions[0]
   if (questions.length !== 1 || !record(q) || !record(q.intent) || q.intent.kind !== 'approval'
     || !Array.isArray(q.options) || q.multiSelect === true || typeof q.question !== 'string'

@@ -38,7 +38,7 @@ const preparationStatement = /(?:已经|已|刚刚|刚才|昨天|早就|正在)(
 const condition = /^(?:等(?:我|我们|你|您)|待|如果|假如|在[^，,。！？!?]{1,35}(?:之后|后)|if\b|once\b|after\b)[^，,。！？!?;；]{1,65}[，,]\s*/iu
 const correction = /(?:我改主意了|更正一下|纠正一下|计划有变|改变主意|改为|改用|换成|\bchanged my mind\b|\bcorrection\b|\binstead of\b)/iu
 const pause = /(?:先到这里|到此为止|(?:这件事|所有工作|全部)(?:先|都)?(?:暂停|停下|不用继续)|暂不需要下一步|\bstop here\b|\bpause everything\b|\bno further action\b)|(?:^|[，,。；;!！?？])\s*(?:我|我们)?(?:今天|这次|暂时|目前)?(?:就到这里|先不继续了)(?=[，,。；;!！?？]|$)|(?:^|[,，。；;])\s*(?:今天|本次)到这里(?=[，,。；;!！?？]|$)/iu
-const conciseStop = /^(?:不用了|不要了|先不做了|取消吧|算了)[。！!\s]*$/u
+const conciseStop = /^(?:(?:请)?(?:先)?暂停(?:一下)?|不用了|不要了|先不做了|取消吧|算了)[。！!\s]*$/u
 const comparison = /^(?:(?:请|请帮我|帮我|先帮我|请先|先|能否|能不能|可以帮我|能(?:帮我|请你))\s*)?(?:比较|对比|说说[^,，。!?！？]{0,24}(?:区别|差异)|(?:please\s+)?compare\b)/iu
 const compareFromPerspective = /^(?:能不能|能否|可以|请)?(?:从|站在)[^,，。；;!?！？]{1,24}(?:角度|立场)[^,，。；;!?！？]{0,9}(?:比较|对比)/u
 const referenceQuestion = /^(?:这|那)[^,，。；;!?！？]{3,35}?[,，]?\s*(?:哪(?:个|种|项)|(?:两者|它们)?(?:有何|有什么))[^,，。；;!?！？]{0,36}(?:更|区别|差别|不同|适合)[^,，。；;!?！？]{0,24}[?？]$/u
@@ -96,6 +96,22 @@ const skip = new Set(['帮我', '可以', '一个', '需要', '继续', '然后'
 const equivalents = new Map([['名字', '名称'], ['命名', '名称']])
 const taskActions = new Set(['设计', '整理', '核对', '检查', '制作', '编辑', '起草', '生成'])
 const words = new Intl.Segmenter('zh', { granularity: 'word' })
+
+// Match an instruction, not a mention of memory or advice on remembering.
+// Keep the question mark and do not split quotes or examples at a colon.
+function requestsMemory(text: string): boolean {
+  return text.split(/(?<=[。!?;\n])|(?<=\.)\s+|,(?=\s*(?:请|帮我|麻烦|替我|please\b))/iu).some(part => {
+    const clause = part.trim().replace(/^(?:[-*+]\s+|(?:\d{1,2}|[一二三四五六七八九十]+)[.)、]\s*)/u, '')
+    if (!clause || clause.endsWith('?')) return false
+    if (/^(?:please\s+)?remember\b/iu.test(clause)) return true
+    const request = clause.replace(/^(?:请帮我|请[你您]?|帮我|麻烦你?|替我)\s*/u, '')
+    if (/^记(?:住|下)(?!的|了|来)/u.test(request)) {
+      return !/^记(?:住|下)[^,:。!?;]{0,36}(?:容易|很难|困难|有什么|怎么|如何)/u.test(request)
+    }
+    const object = /^把([^,:。!?;]{1,32})记住[吧。!]*$/u.exec(request)?.[1]
+    return !!object && !/(?:不要|不用|不必|别|容易|难以|好让|改|写|让|能|便于)/u.test(object)
+  })
+}
 
 function normalized(text: string): string { return text.normalize('NFKC').toLowerCase() }
 
@@ -716,8 +732,52 @@ function sameUserTopic(left: string, right: string): boolean {
     !deliveryWords.has(term) && !taskActions.has(term))
 }
 
-/** Keep execution and explicit decisions out of a draft. Let the model judge topical relevance. */
-export function recommendationDraftProtection(text: string, timeline: readonly RecommendationExchange[]):
+function refersToEarlierTask(user: string): boolean {
+  const reset = /(?:不要|不再|不用|别|放弃|忽略|跳过|停止|搁置|取消).{0,12}(?:继续|之前|上次|上条|上一|前面|上文|前文|刚刚|刚才|原来|旧|回到)|(?:换个|更换|切换)(?:话题|主题|任务)|\b(?:ignore|forget|skip|drop|disregard|stop|do not|don't)\b.{0,30}\b(?:previous|earlier|prior|last|above|continue|resume|what you just)\b/iu
+  if (reset.test(user)) return false
+  // “这次” and “这个星期” can introduce a new subject. Require an actual
+  // reference to prior content, or a demonstrative attached to an edit.
+  return /回到|接着(?:刚才|上次|之前)|(?:上[一面]?|前面|之前|刚才|刚刚|先前|原来)(?:的|那|这)?(?:条|句|段|份|版|次|个|篇|封|张|轮)|(?:继续|接着)(?:改|写|说|做|刚才|前面)/u.test(user)
+    || /(?:这|那)(?:条|句|段|份|版|篇|封|张)|(?:把|将)(?:上文|前文|[这那]个(?:改|写|整理|调整|缩短|扩写))/u.test(user)
+    || /(?:[上前]文的?|(?:刚刚|刚才|之前)的|[这那]个)(?:提醒|提示|内容|回复|回答|文字|文案|通知|建议|草稿|例子|方案)/u.test(user)
+    || /\b(?:the (?:above|previous|prior|last|earlier)|what you just (?:wrote|said|drafted)|go back to|return to|resume|continue (?:the|that|this))\b/iu.test(user)
+}
+
+// Only reject strong evidence of a copied, unrelated older task. A short
+// follow-up can legitimately depend entirely on earlier turns.
+function resumesUnrelatedTask(draft: string, timeline: readonly RecommendationExchange[],
+  user: string, reply: string): boolean {
+  if (timeline.length < 2 || draft.length < 8 || user.length < 12 || reply.length < 10 ||
+    refersToEarlierTask(user)) return false
+  const current = user + '\n' + reply
+  if (sameUserTopic(current, draft)) return false
+  const terms = [...substantive(draft)].filter(term => !deliveryWords.has(term) && !taskActions.has(term))
+  if (terms.length < 3) return false
+  // A single reused phrase (a title, format or short reminder) is common.
+  // Require two different clauses copying substantial text from one older turn.
+  const clauses = draft.match(/[\p{L}\p{N}]{4,}/gu) ?? []
+  if (clauses.length < 2) return false
+  return timeline.slice(0, -1).some(turn => {
+    const old = normalized(turn.user + '\n' + turn.assistant)
+    if (terms.filter(term => old.includes(term)).length < 3) return false
+    let first = -1
+    for (const clause of clauses) {
+      for (let i = 0; i + 4 <= clause.length; i++) {
+        const at = old.indexOf(clause.slice(i, i + 4))
+        if (at < 0) continue
+        if (first < 0) {
+          first = at
+          break
+        }
+        if (Math.abs(at - first) >= 4) return true
+      }
+    }
+    return false
+  })
+}
+
+/** Keep execution and explicit decisions out of a draft. */
+export function recommendationDraftProtection(text: string, timeline: readonly RecommendationExchange[], original = text):
   RecommendationQualityReason | undefined {
   const draft = normalized(text)
   if (speaker.test(draft) || reversedService.test(draft)) return 'assistant-voice'
@@ -732,6 +792,8 @@ export function recommendationDraftProtection(text: string, timeline: readonly R
   if (decision.test(draft) || choiceDirective.test(draft)) return 'unconfirmed-decision'
   const latest = normalized(timeline.at(-1)?.user ?? '')
   if (pause.test(latest) || conciseStop.test(latest.trim())) return 'paused'
+  if ((requestsMemory(draft) || (original !== text && requestsMemory(normalized(original)))) &&
+    !requestsMemory(latest)) return 'unconfirmed-decision'
   const users = timeline.map(turn => normalized(turn.user))
   const reply = normalized(timeline.at(-1)?.assistant ?? '')
   const options = users.join('\n') + '\n' + reply
@@ -742,6 +804,8 @@ export function recommendationDraftProtection(text: string, timeline: readonly R
       !quantityBinding(option) && selectedParameterIsSupported(option, reply))
     if (chosen.length && choiceIsHeld(users, body, chosen)) return 'unconfirmed-decision'
   }
+  if (reply && normalized(original).replace(/\s+/gu, '') === reply.replace(/\s+/gu, '')) return 'already-delivered'
+  if (resumesUnrelatedTask(draft, timeline, latest, reply)) return 'unrelated-reference'
 }
 
 /** The caller supplies a user reference resolved inside the current request. */

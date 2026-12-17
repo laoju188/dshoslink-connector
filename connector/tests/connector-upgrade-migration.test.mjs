@@ -18,7 +18,7 @@ assert.equal(createHash('sha256').update(fixture15).digest('hex'), 'e911c7bd24f4
 assert.equal(createHash('sha256').update(fixture).digest('hex'),
   '8d6ff68704e191a968769275bfc1d63a3a7365685cd6a77ca77ff3c5e7b13c19');
 
-function setup(t, active, oldVersion = '0.1.3', hostVersion = '0.2.2-rc.2', archive = fixture) {
+function setup(t, active, oldVersion = '0.1.3', hostVersion = '0.2.2-rc.2', archive = fixture, origin = 'file:connector.tgz') {
   const profile = mkdtempSync(join(tmpdir(), 'dshos-helper-migration-'));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const installed = join(profile, 'node_modules/@dshos-link/connector-updater');
@@ -39,6 +39,15 @@ function setup(t, active, oldVersion = '0.1.3', hostVersion = '0.2.2-rc.2', arch
   assert.equal(allowed.size, 0);
   const journal = join(profile, '.dshos-link/plugin-updater-v1/operation.json');
   const bundle = { name: '@dshos-link/connector-updater', version: oldVersion, enabled: true };
+  const connector = { name: '@dshos-link/connector', source: origin, enabled: true };
+  if (oldVersion === '0.1.8') {
+    bundle.source = 'file:previous.tgz';
+    writeFileSync(join(profile, 'previous.tgz'), archive);
+    writeFileSync(join(profile, 'package.json'), JSON.stringify({
+      dependencies: { [connector.name]: origin, [bundle.name]: bundle.source },
+      dsh: { profile: { bundles: [connector.name, bundle.name] } },
+    }));
+  }
   let locked = false;
   let installs = 0;
   let starts = 0;
@@ -47,7 +56,7 @@ function setup(t, active, oldVersion = '0.1.3', hostVersion = '0.2.2-rc.2', arch
     dshosCloudPairing: { canUpgrade: () => true }, profileContext: { dir: profile },
     pluginManager: {
       listPlugins: async () => [],
-      listBundles: async () => [bundle],
+      listBundles: async () => [bundle, connector],
       removeBundle() { assert.fail('Migrating an updater must preserve the connector'); },
       async installBundle() {
         if (active) assert.ok(locked);
@@ -136,3 +145,24 @@ test('rc.5 migrates the official 0.1.5 helper and preserves its journal', { skip
     assert.equal(existsSync(f.journal + '.lock'), false);
   }
 });
+
+const fixture35Path = process.env.DSHOS_UPGRADE_HELPER_FROM_035;
+for (const origin of ['file:connector.tgz', '@dshos-link/connector@0.3.5']) {
+  test('0.3.0-rc.3 migrates the published helper without changing the connector route ' + origin,
+    { skip: !fixture35Path }, async t => {
+      const archive = readFileSync(fixture35Path);
+      assert.equal(createHash('sha256').update(archive).digest('hex'),
+        '15019a271233294774941062eb9dc24e3847bae512d31aea07ce4ce316f564bf');
+      const f = setup(t, false, '0.1.8', '0.3.0-rc.3', archive, origin);
+      if (origin.startsWith('file:')) {
+        assert.equal((await f.upgrade.start()).started, true);
+        assert.deepEqual(f.counts(), { installs: 1, starts: 1 });
+      } else {
+        for (let click = 0; click < 2; click++) {
+          assert.deepEqual(await f.upgrade.start(), { started: false, reason: 'registry-upgrade-required' });
+        }
+        assert.deepEqual(f.counts(), { installs: 1, starts: 0 });
+      }
+      assert.equal(existsSync(f.journal + '.lock'), false);
+    });
+}

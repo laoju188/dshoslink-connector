@@ -83,7 +83,7 @@ import type {
   SessionListTitleResult,
 } from './session-list.js'
 import type { SessionDetailSource } from './session-detail.js'
-import type { SessionImageSource } from './session-image.js'
+import { sessionImageAttachmentPayload, type SessionImageSource } from './session-image.js'
 import type {
   SessionMessagePromptRequest,
   SessionMessageSource,
@@ -176,7 +176,7 @@ interface DshApiProxyService {
     history(request: SessionUsageRpcRequest): Promise<unknown>
     attachment(request: {
       readonly rpcId: string
-      readonly payload: { readonly sessionId: string; readonly attachmentId: string }
+      readonly payload: ReturnType<typeof sessionImageAttachmentPayload>
     }): Promise<unknown>
   }
 }
@@ -275,14 +275,14 @@ function sessionImageSource(ctx: Context): SessionImageSource {
   return {
     readSurface: source.readSurface,
     get readSession() { return source.readSession },
-    async readAttachment(sessionId, attachmentId) {
+    async readAttachment(sessionId, attachmentId, metadata) {
       const service: unknown = dshApi(ctx)
       if (!isRecord(service) || !isRecord(service.sessions)
         || typeof service.sessions.attachment !== 'function') {
         throw new Error('DSH image API is unavailable')
       }
       return (service as unknown as DshApiProxyService).sessions.attachment({
-        rpcId: randomUUID(), payload: { sessionId, attachmentId },
+        rpcId: randomUUID(), payload: sessionImageAttachmentPayload(readRuntimeDshVersion(), sessionId, attachmentId, metadata),
       })
     },
   }

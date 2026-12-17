@@ -126,8 +126,8 @@ function setup(t, options = {}) {
   } }
 }
 
-test('one explicit desktop refresh recovers the official identity for desktop and phone together', async t => {
-  const f = setup(t, { onProfile(n, set) { set('current'); return { status: 'ready' } } })
+for (const version of ['0.3.0-rc.2', '0.3.0-rc.3']) test(version + ' refresh recovers the official identity for desktop and phone together', async t => {
+  const f = setup(t, { version, onProfile(n, set) { set('current'); return { status: 'ready' } } })
   f.view(); f.view('b'); await tick()
   assert.equal(f.calls.length, 0)
   assert.equal(f.view('b', 'refresh-account', f.view().refreshId).accountRecovery, undefined)
@@ -136,7 +136,7 @@ test('one explicit desktop refresh recovers the official identity for desktop an
   assert.equal(f.view('a', 'refresh-account').accountRecovery, 'pending')
   await tick()
   assert.equal(f.calls.length, 1)
-  assert.equal(f.calls[0].version, '0.3.0-rc.2')
+  assert.equal(f.calls[0].version, version)
   assert.equal(typeof f.calls[0].locale, 'string')
   assert.equal(typeof f.calls[0].timezoneOffsetSeconds, 'number')
   assert.equal(f.view().status, 'idle')

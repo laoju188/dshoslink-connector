@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDsh030Host } from './connector-metadata.js'
 import type { PairingV1HttpRequest, PairingV1HttpResponse } from './pairing-backend.js'
 import type { SessionListAuthorizer } from './session-list.js'
 import {
@@ -10,10 +11,23 @@ import {
 
 const CACHE_TTL_MS = 30_000
 
+type ImageMetadata = Pick<SessionImageReference, 'mediaType' | 'bytes' | 'width' | 'height'>
+
+/** From 0.2.2-rc.1 the host checks the supplied image reference, not session membership. */
+export function sessionImageAttachmentPayload(version: string, sessionId: string, attachmentId: string,
+  metadata: ImageMetadata) {
+  if (version === '0.2.2-rc.1' || version === '0.2.2-rc.2' || version === '0.2.2-rc.3'
+    || version === '0.2.2-rc.5' || isDsh030Host(version)) {
+    const { mediaType, bytes, width, height } = metadata
+    return { sessionId, attachment: { attachmentId, mediaType, bytes, width, height } }
+  }
+  return { sessionId, attachmentId }
+}
+
 export interface SessionImageSource {
   readSurface(sessionId: string): Promise<unknown>
   readSession?(sessionId: string): Promise<unknown>
-  readAttachment(sessionId: string, attachmentId: string): Promise<unknown>
+  readAttachment(sessionId: string, attachmentId: string, metadata: ImageMetadata): Promise<unknown>
 }
 
 interface CachedImage {
@@ -76,7 +90,8 @@ export class SessionImageService {
   private async load(key: string, ref: SessionImageReference, parsed: SessionImageRequest,
     request: PairingV1HttpRequest): Promise<CachedImage> {
     const epoch = this.cacheEpoch
-    const result: unknown = await this.source!.readAttachment(parsed.sessionId, ref.attachmentId)
+    // The visible history block is authoritative. Never accept image metadata from the phone.
+    const result: unknown = await this.source!.readAttachment(parsed.sessionId, ref.attachmentId, ref)
     if (!this.authorized(request)) throw new Error('unauthorized image read')
     const current = visibleSessionImage(await this.imageHistory(parsed.sessionId), parsed)
     if (!this.authorized(request)) throw new Error('unauthorized image read')

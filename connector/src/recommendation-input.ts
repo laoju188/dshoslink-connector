@@ -39,9 +39,10 @@ export function projectAssistantReply(reply: string): { evidence: string; offers
 }
 
 export function recommendationDraftInput(timeline: readonly RecommendationExchange[]) {
-  const turns = timeline.map(({ user, assistant, userCutAt }) => {
+  const turns = timeline.map(({ user, assistant, userCutAt }, index) => {
     const { evidence, offers } = projectAssistantReply(assistant)
-    return { user, ...(userCutAt === undefined ? {} : { userExcerpt: true }), assistant: evidence,
+    return { ...(timeline.length > 1 && index === timeline.length - 1 ? { current: true } : {}),
+      user, ...(userCutAt === undefined ? {} : { userExcerpt: true }), assistant: evidence,
       ...(offers.length ? { assistantOffers: offers } : {}) }
   })
   return { input: JSON.stringify({ turns }), userExcerptCount: turns.filter(turn => turn.userExcerpt).length }

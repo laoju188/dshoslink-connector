@@ -12,7 +12,7 @@ const [{Context},sessionModule,{default:Projections},{default:Agents},{default:P
  ['cordis','dsh-session','dsh-session-projection','dsh-agent','dsh-system-prompt','dsh-tools','dsh-llm','dsh-agent-loop','dsh-attachment','dsh-session-query'].map(load));
 const version=JSON.parse(await readFile(join(root,'@deepseek-ai/dsh-agent-loop/package.json'),'utf8')).version;
 assert.equal(version,process.env.DSH_CONTENT_EXPECTED_VERSION??'0.2.2-rc.5');
-const sessionPlugins = ['0.3.0-rc.1', '0.3.0-rc.2'].includes(version)
+const sessionPlugins = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'].includes(version)
  ? [(await load('dsh-session-store')).default, (await load('dsh-session-data-persisted')).default]
  : [sessionModule.default];
 const id=(n=16)=>randomBytes(n).toString('base64url'),wait=async(fn,label)=>{const end=Date.now()+7000;while(!fn()){if(Date.now()>end)throw Error('timeout: '+label);await new Promise(r=>setTimeout(r,10));}};
@@ -25,7 +25,7 @@ export async function fixture(startDesktop=false,images=false){
  for(const plugin of [...sessionPlugins,Projections,Agents,Prompt,Tools,llm.default,ImageAttachments,Loop,Query])await ctx.plugin(plugin,plugin===ImageAttachments&&images?{dshHome:join(directory,'isolated-host'),maxMessageImageBytes:20*1024*1024}:undefined).await();
  // Newer official compositions require an explicitly selected tool executor,
  // including text-only turns. Keep older SDK fixtures on their original path.
- if(['0.3.0-rc.1', '0.3.0-rc.2'].includes(version))await ctx.plugin(await load('dsh-tool-registry-native')).await();
+ if(['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'].includes(version))await ctx.plugin(await load('dsh-tool-registry-native')).await();
  else if(typeof ctx.tools.setExecutor==='function')await ctx.plugin(await load('dsh-tool-executor-native')).await();
  class Model extends llm.LlmAdapter{
   async *stream(options){

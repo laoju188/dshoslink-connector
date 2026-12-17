@@ -14,7 +14,12 @@ declare module '@deepseek-ai/cordis' {
 type RecordValue = Record<string, unknown>
 interface RpcRequest { readonly rpcId: string; readonly payload: RecordValue }
 interface Envelope { readonly rpcId: string; readonly payload: RecordValue }
-interface Pending { readonly clientId: string; readonly envelope: Envelope; readonly kind: 'approval' | 'question' }
+interface Pending {
+  readonly clientId: string
+  readonly envelope: Envelope
+  readonly kind: 'approval' | 'question'
+  readonly timeout?: { id: string; abort: AbortController; replay?: Envelope }
+}
 interface ConnectionPeer { readonly signal: AbortSignal; dispose(): Promise<void> }
 
 function record(value: unknown): value is RecordValue {
@@ -277,7 +282,10 @@ export class Dsh015Api {
       if (!this.online || this.subscribers.size >= 3) queue.close()
       else {
         this.subscribers.add(queue)
-        for (const pending of this.pending.values()) queue.push(pending.envelope)
+        for (const pending of this.pending.values()) {
+          queue.push(pending.envelope)
+          if (pending.timeout?.replay) queue.push(pending.timeout.replay)
+        }
       }
       const subscribers = this.subscribers
       return (async function* () {
@@ -335,10 +343,39 @@ export class Dsh015Api {
     } finally { this.replying.delete(eventId) }
   }
 
+  // A timeout ID is a handle, not a deadline. Watch without extending the
+  // request or holding up the gateway's cancellation stream.
+  private async observeConsent(pending: Pending, sessionId: string): Promise<void> {
+    const timeout = pending.timeout
+    if (!timeout) return
+    const { rpcId } = pending.envelope
+    try {
+      const agent = this.call('agents', 'get', sessionId)
+      if (!record(agent) || agent.id !== sessionId) return
+      const stream = this.call('userQuestions', 'watchTimeout', agent, timeout.id, timeout.abort.signal) as AsyncIterable<unknown>
+      for await (const state of stream) {
+        if (timeout.abort.signal.aborted || this.pending.get(rpcId) !== pending) return
+        const timed = record(state) && Object.keys(state).length === 1 && typeof state.remainingMs === 'number'
+          && Number.isSafeInteger(state.remainingMs) && state.remainingMs > 0
+        if (timed === Boolean(timeout.replay)) continue
+        const payload = { type: 'question/consent-timeout', sessionId, timed }
+        timeout.replay = timed ? { rpcId, payload } : undefined
+        this.publish(payload, rpcId)
+      }
+    } catch {
+      // Losing observation cannot settle, prolong or withdraw a host request.
+      if (timeout.replay && this.pending.get(rpcId) === pending) {
+        timeout.replay = undefined
+        this.publish({ type: 'question/consent-timeout', sessionId, timed: false }, rpcId)
+      }
+    }
+  }
+
   private removePending(eventId: string): void {
     const pending = this.pending.get(eventId)
     if (pending === undefined) return
     this.pending.delete(eventId)
+    pending.timeout?.abort.abort()
     const sessionId = pending.envelope.payload.sessionId
     this.publish(pending.kind === 'approval'
       ? { type: 'approval/resolved', sessionId, approvalId: eventId, outcome: 'cancelled' }
@@ -355,7 +392,7 @@ export class Dsh015Api {
   private async startCarrier(): Promise<void> {
     const gateway = this.service('typertGateway')
     if (!record(gateway.wireStream) || typeof gateway.wireStream.open !== 'function') throw new Error('DSH event carrier unavailable')
-    const peerCarrier = ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2'].includes(this.runtimeDshVersion)
+    const peerCarrier = ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'].includes(this.runtimeDshVersion)
     if (peerCarrier) {
       // The authenticated phone routes remain the admission boundary. This
       // dedicated in-process Peer belongs only to this bridge, never a browser
@@ -398,8 +435,8 @@ export class Dsh015Api {
         if (frame.type !== 'waterfall') continue
         if (typeof frame.eventId !== 'string' || typeof frame.agentId !== 'string' || !record(frame.request)) throw new Error('Invalid DSH request')
         const kind = frame.event === 'approval/request' ? 'approval' : frame.event === 'user-questions/request' ? 'question' : undefined
-        if (kind === undefined || this.pending.size >= 100
-          || (kind === 'question' && computerUsePrompt(frame.request.questions) === null)) {
+        const consent = kind === 'question' ? computerUsePrompt(frame.request.questions) : undefined
+        if (kind === undefined || this.pending.size >= 100 || consent === null) {
           if (this.releasing >= 100) throw new Error('DSH event release overflow')
           this.releasing++
           void this.result(clientId, frame.eventId, { kind: 'next' })
@@ -413,8 +450,16 @@ export class Dsh015Api {
             ...(frame.request.reason === undefined ? {} : { reason: frame.request.reason }) }
           : { type: 'question/requested', sessionId: frame.agentId, questions: frame.request.questions }
         const envelope = { rpcId: frame.eventId, payload }
-        this.pending.set(frame.eventId, { clientId, envelope, kind })
+        const timeout = frame.request.timeout
+        const timeoutId = consent && this.runtimeDshVersion === '0.3.0-rc.3' && frame.request.wait === undefined
+          && record(timeout) && Object.keys(timeout).length === 1 && typeof timeout.id === 'string'
+          && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(timeout.id)
+          ? timeout.id : undefined
+        const pending: Pending = { clientId, envelope, kind,
+          ...(timeoutId ? { timeout: { id: timeoutId, abort: new AbortController() } } : {}) }
+        this.pending.set(frame.eventId, pending)
         this.publish(payload, frame.eventId)
+        if (timeoutId) void this.observeConsent(pending, frame.agentId)
       }
     } finally { await this.dispose(); await iterator.return?.() }
   }
@@ -425,6 +470,7 @@ export class Dsh015Api {
     for (const dispose of this.disposeEvents.splice(0)) dispose()
     for (const queue of this.subscribers) queue.close()
     this.subscribers.clear()
+    for (const pending of this.pending.values()) pending.timeout?.abort.abort()
     this.pending.clear()
     if (this.peerDisposal === undefined) this.peerDisposal = this.peer?.dispose() ?? Promise.resolve()
     return this.peerDisposal
