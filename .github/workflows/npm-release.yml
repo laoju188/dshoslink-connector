@@ -1,0 +1,151 @@
+name: Publish Windows connector
+run-name: '${{ inputs.mode }} connector ${{ inputs.version }}'
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'rehearse and identity never change npm. resume requires a verified next.'
+        type: choice
+        required: true
+        default: rehearse
+        options: [rehearse, identity, publish, resume]
+      version:
+        description: 'Approved stable connector version'
+        required: true
+        type: string
+      previous:
+        description: 'Immediately preceding stable connector version'
+        required: true
+        type: string
+      sha256:
+        description: 'Approved archive SHA-256'
+        required: true
+        type: string
+      history:
+        description: 'Expected digest of prior versions and their integrities'
+        required: true
+        type: string
+      draft:
+        description: 'Release draft ID. Use 0 only for a read-only check of the published version.'
+        required: true
+        type: string
+        default: '0'
+      reviewed:
+        description: 'Reviewed main commit (40 lowercase hex characters)'
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: npm-connector-release
+  cancel-in-progress: false
+env:
+  MODE: ${{ inputs.mode }}
+  TARGET: ${{ inputs.version }}
+  BASE: ${{ inputs.previous }}
+  ARCHIVE_SHA: ${{ inputs.sha256 }}
+  PREVIOUS_HISTORY: ${{ inputs.history }}
+  DRAFT: ${{ inputs.draft }}
+  REVIEWED: ${{ inputs.reviewed }}
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  inspect:
+    if: github.repository_id == '1451167060' && github.ref == 'refs/heads/main' && github.actor_id == '262731812' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - run: python -B .github/release/ship.py inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  next:
+    needs: [inspect]
+    if: needs.inspect.result == 'success' && (inputs.mode == 'publish' || inputs.mode == 'identity') && github.repository_id == '1451167060' && github.ref == 'refs/heads/main' && github.actor_id == '262731812' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: npm-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - run: python -B .github/release/ship.py next
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  verify:
+    needs: [inspect, next]
+    if: always() && !cancelled() && needs.inspect.result == 'success' && ((inputs.mode == 'publish' && needs.next.result == 'success') || ((inputs.mode == 'rehearse' || inputs.mode == 'resume') && needs.next.result == 'skipped')) && github.repository_id == '1451167060' && github.ref == 'refs/heads/main' && github.actor_id == '262731812' && github.run_attempt == '1'
+    runs-on: windows-2025
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - run: python -B .github/release/ship.py verify
+
+  latest:
+    needs: [verify]
+    if: always() && !cancelled() && needs.verify.result == 'success' && (inputs.mode == 'publish' || inputs.mode == 'resume') && github.repository_id == '1451167060' && github.ref == 'refs/heads/main' && github.actor_id == '262731812' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: npm-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - run: python -B .github/release/ship.py latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED: ${{ needs.verify.result }}
+
+  finish:
+    needs: [latest]
+    if: always() && !cancelled() && needs.latest.result == 'success' && github.repository_id == '1451167060' && github.ref == 'refs/heads/main' && github.actor_id == '262731812' && github.run_attempt == '1'
+    runs-on: windows-2025
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - run: python -B .github/release/ship.py finish
