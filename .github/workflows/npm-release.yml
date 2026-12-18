@@ -25,8 +25,8 @@ on:
         description: 'Expected digest of prior versions and their integrities'
         required: true
         type: string
-      draft:
-        description: 'Release draft ID. Use 0 only for a read-only check of the published version.'
+      handoff:
+        description: 'Public handoff commit SHA. Use 0 only for a read-only check of the published version.'
         required: true
         type: string
         default: '0'
@@ -45,7 +45,7 @@ env:
   BASE: ${{ inputs.previous }}
   ARCHIVE_SHA: ${{ inputs.sha256 }}
   PREVIOUS_HISTORY: ${{ inputs.history }}
-  DRAFT: ${{ inputs.draft }}
+  HANDOFF: ${{ inputs.handoff }}
   REVIEWED: ${{ inputs.reviewed }}
   PYTHONDONTWRITEBYTECODE: '1'
 

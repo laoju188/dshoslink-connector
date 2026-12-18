@@ -52,8 +52,8 @@ def context(e):
     require(mode in MODES and version(target) > version(base), "invalid release parameters")
     require(re.fullmatch("[a-f0-9]{64}", e["ARCHIVE_SHA"]), "missing SHA-256")
     require(re.fullmatch("[a-f0-9]{64}", e["PREVIOUS_HISTORY"]), "missing registry baseline")
-    draft = e["DRAFT"]
-    require(re.fullmatch(r"[1-9][0-9]{0,17}", draft) or (draft == "0" and mode in ("rehearse", "identity")), "draft required for publication")
+    handoff = e["HANDOFF"]
+    require(re.fullmatch(r"[a-f0-9]{40}", handoff) or (handoff == "0" and mode in ("rehearse", "identity")), "handoff required for publication")
     return mode, target, base
 
 
@@ -101,22 +101,15 @@ def npm(args, cwd, *, oidc=False):
     return result.stdout
 
 
-def draft_archive(draft, v, sha):
-    def api(path):
-        p = subprocess.run(["gh", "api", f"repos/{REPO}/releases/{path}"], capture_output=True, timeout=60)
-        require(p.returncode == 0, "cannot read release draft")
-        return json.loads(p.stdout)
-    release = api(draft)
-    label = f"npm-handoff-{v}-{sha[:12]}"
-    require(release["draft"] is True and release["tag_name"] == label and
-            release["target_commitish"] == os.environ["REVIEWED"] and
-            str(release["author"]["id"]) == OWNER and len(release["assets"]) == 1, "unexpected draft")
-    asset = release["assets"][0]
-    require(asset["state"] == "uploaded" and asset["name"] == f"dshos-link-connector-{v}.tgz"
-            and 0 < asset["size"] <= MAX_ARCHIVE and asset["digest"] == "sha256:" + sha, "draft digest mismatch")
-    p = subprocess.run(["gh", "api", f"repos/{REPO}/releases/assets/{int(asset['id'])}",
-                        "-H", "Accept: application/octet-stream"], capture_output=True, timeout=120)
-    require(p.returncode == 0 and digest(p.stdout) == sha, "draft download failed")
+def public_archive(revision, v, sha):
+    """Only the reviewed public package, read via an immutable Git revision."""
+    require(re.fullmatch("[a-f0-9]{40}", revision), "handoff commit required")
+    version(v)
+    name = f"dshos-link-connector-{v}.tgz"
+    endpoint = f"repos/{REPO}/contents/{name}?ref={revision}"
+    p = subprocess.run(["gh", "api", endpoint, "-H", "Accept: application/vnd.github.raw+json"],
+                       capture_output=True, timeout=120)
+    require(p.returncode == 0 and digest(p.stdout) == sha, "cannot verify public archive")
     return p.stdout
 
 
@@ -206,7 +199,7 @@ def consumer_checks(doc, raw, target, phase, work, full):
 def run(step, e, work):
     require(step in STEPS, "unexpected step")
     mode, target, base = context(e)
-    sha, prior, draft = e["ARCHIVE_SHA"], e["PREVIOUS_HISTORY"], e["DRAFT"]
+    sha, prior, handoff = e["ARCHIVE_SHA"], e["PREVIOUS_HISTORY"], e["HANDOFF"]
     historical = mode in ("rehearse", "identity")
     if step in ("verify", "finish"):
         phase = "latest" if historical or step == "finish" else "next"
@@ -216,7 +209,7 @@ def run(step, e, work):
         return
     if step == "inspect":
         current_main(e)
-        raw = draft_archive(draft, target, sha) if draft != "0" else get(url(target))
+        raw = public_archive(handoff, target, sha) if handoff != "0" else get(url(target))
         files = package(raw, target, sha, historic=historical)
         phase = "latest" if historical else "before" if mode == "publish" else "next"
         check(snapshot(), target, base, prior, phase, raw)
@@ -232,7 +225,7 @@ def run(step, e, work):
         return
     if step == "next":
         require(mode == "publish", "cannot submit twice")
-        raw = draft_archive(draft, target, sha)
+        raw = public_archive(handoff, target, sha)
         package(raw, target, sha)
         path = work / "approved.tgz"
         path.write_bytes(raw)
