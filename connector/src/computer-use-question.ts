@@ -7,7 +7,7 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-// dsh-v0.3.0-rc.3, cua/src/first-use.ts: match both exact host-only detail strings
+// dsh-v0.3.0-rc.3 and rc.4, cua/src/first-use.ts: match both exact host-only detail strings
 // (standard and macOS) without shipping a second copy of the introduction.
 const introductionDetails = new Set([
   'c0c0d8f4ac0acddf8f7242a79b4d2b770d4a75392b65b817eb12740d7b09035b',

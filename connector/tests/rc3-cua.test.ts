@@ -92,7 +92,7 @@ async function carrier(version = '0.3.0-rc.3', watch: 'normal' | 'held' | 'lost'
     } }
 }
 
-for (const version of ['0.3.0-rc.2', '0.3.0-rc.3']) test(version + ' uses one answering peer for ordinary, plan and tool decisions', async () => {
+for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']) test(version + ' uses one answering peer for ordinary, plan and tool decisions', async () => {
   const h = await carrier(version)
   try {
     h.ask('ordinary', { id: 'cua-first-use', question: 'New feature: computer use', options: [{ label: 'Got it' }] })
@@ -109,8 +109,9 @@ for (const version of ['0.3.0-rc.2', '0.3.0-rc.3']) test(version + ' uses one an
   } finally { await h.close() }
 })
 
-test('RC3 consent timeout indication follows the host, survives replay and never changes a decision ID on hold', async () => {
-  const h = await carrier()
+for (const version of ['0.3.0-rc.3', '0.3.0-rc.4']) {
+test(version + ' consent timeout indication follows the host, survives replay and never changes a decision ID on hold', async () => {
+  const h = await carrier(version)
   try {
     const timeout = { id: randomUUID() }
     h.ask('timed', consent(true), { timeout })
@@ -142,8 +143,8 @@ test('RC3 consent timeout indication follows the host, survives replay and never
   } finally { await h.close() }
 })
 
-for (const state of ['held', 'lost'] as const) test('RC3 ' + state + ' observer cannot imply a deadline or a decision', async () => {
-  const h = await carrier('0.3.0-rc.3', state)
+for (const state of ['held', 'lost'] as const) test(version + ' ' + state + ' observer cannot imply a deadline or a decision', async () => {
+  const h = await carrier(version, state)
   try {
     h.ask('valid', consent(false), { timeout: { id: randomUUID() } })
     h.ask('malformed', consent(true), { timeout: { id: '' } })
@@ -160,8 +161,8 @@ for (const state of ['held', 'lost'] as const) test('RC3 ' + state + ' observer 
   } finally { await h.close() }
 })
 
-test('RC3 expiry, local desktop win and lost receipt never answer a replacement request', async () => {
-  const h = await carrier()
+test(version + ' expiry, local desktop win and lost receipt never answer a replacement request', async () => {
+  const h = await carrier(version)
   try {
     const timeout = { id: randomUUID() }
     h.ask('expired', consent(false), { timeout })
@@ -189,3 +190,4 @@ test('RC3 expiry, local desktop win and lost receipt never answer a replacement 
     assert.deepEqual(h.sent.map(s => s.eventId), ['desktop-wins', 'lost'])
   } finally { await h.close() }
 })
+}

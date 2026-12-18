@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync, cpSync } from 'node:fs';
 import { resolve, relative, dirname } from 'node:path';
 const [configPath, ...args] = process.argv.slice(2);
 const allowed = resolve(process.env.TEMP);
@@ -29,6 +29,17 @@ if (args[3] === 'add') {
   c.adds++;
   const p = inside(resolve(c.root, 'package.json'));
   const m = JSON.parse(readFileSync(p, 'utf8'));
+  if (c.recovery === 'stale-helper') {
+    const helper = '@dshos-link/connector-updater';
+    const previous = m.dependencies[helper];
+    if (previous) {
+      const target = args.find(arg => /updater-[0-9a-f]{64}\.tgz$/i.test(arg));
+      assert.ok(target);
+      m.dependencies[helper] = 'file:' + inside(target);
+    }
+    // Leave all seven files newer than the restored registration on zero-exit install.
+    cpSync(inside(resolve(c.root, 'fixture-new')), inside(resolve(c.root, 'node_modules', helper)), { recursive: true });
+  }
   m.dependencies[provider] = 'file:synthetic-provider.tgz'; m.dependencies[connector] = c.targetVersion;
   assert(args.includes(auth + '@0.2.0-rc.2'));
   m.dependencies[auth] = '0.2.0-rc.2';

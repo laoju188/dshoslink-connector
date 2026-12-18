@@ -1,0 +1,7 @@
+{
+  "upstreamVersion": "0.3.0-rc.4",
+  "providerVersion": "0.3.0-rc.4-dshoslink.1",
+  "publishedIndexSha256": "01957ea15b98476d67b8c4e1f8bd1c48682ffdb6bc184e4afe42289a120a8782",
+  "publishedManifestSha256": "2a5bd481a9ff24710f73e52edf12e7b776d6e46790f5256907a7cb45b2c2de83",
+  "source": "Official signed Windows desktop 0.3.0-rc.4; installer SHA256 3fecf421897df50603e2a559ca900212b5274d629ab2621dba8c64478a5d2e0f"
+}

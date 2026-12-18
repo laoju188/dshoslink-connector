@@ -40,7 +40,7 @@ function setup(t, active, oldVersion = '0.1.3', hostVersion = '0.2.2-rc.2', arch
   const journal = join(profile, '.dshos-link/plugin-updater-v1/operation.json');
   const bundle = { name: '@dshos-link/connector-updater', version: oldVersion, enabled: true };
   const connector = { name: '@dshos-link/connector', source: origin, enabled: true };
-  if (oldVersion === '0.1.8') {
+  if (oldVersion === '0.1.8' || oldVersion === '0.1.9') {
     bundle.source = 'file:previous.tgz';
     writeFileSync(join(profile, 'previous.tgz'), archive);
     writeFileSync(join(profile, 'package.json'), JSON.stringify({
@@ -154,6 +154,27 @@ for (const origin of ['file:connector.tgz', '@dshos-link/connector@0.3.5']) {
       assert.equal(createHash('sha256').update(archive).digest('hex'),
         '15019a271233294774941062eb9dc24e3847bae512d31aea07ce4ce316f564bf');
       const f = setup(t, false, '0.1.8', '0.3.0-rc.3', archive, origin);
+      if (origin.startsWith('file:')) {
+        assert.equal((await f.upgrade.start()).started, true);
+        assert.deepEqual(f.counts(), { installs: 1, starts: 1 });
+      } else {
+        for (let click = 0; click < 2; click++) {
+          assert.deepEqual(await f.upgrade.start(), { started: false, reason: 'registry-upgrade-required' });
+        }
+        assert.deepEqual(f.counts(), { installs: 1, starts: 0 });
+      }
+      assert.equal(existsSync(f.journal + '.lock'), false);
+    });
+}
+
+const fixture36Path = process.env.DSHOS_UPGRADE_HELPER_FROM_036;
+for (const origin of ['file:connector.tgz', '@dshos-link/connector@0.3.6']) {
+  test('0.3.0-rc.4 migrates the published helper without changing the connector route ' + origin,
+    { skip: !fixture36Path }, async t => {
+      const archive = readFileSync(fixture36Path);
+      assert.equal(createHash('sha256').update(archive).digest('hex'),
+        'b7a75be0c338d93bb603eb4ef5433d6b89e7f44ca0530864829b54a46fc0652c');
+      const f = setup(t, false, '0.1.9', '0.3.0-rc.4', archive, origin);
       if (origin.startsWith('file:')) {
         assert.equal((await f.upgrade.start()).started, true);
         assert.deepEqual(f.counts(), { installs: 1, starts: 1 });

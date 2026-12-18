@@ -392,7 +392,7 @@ export class Dsh015Api {
   private async startCarrier(): Promise<void> {
     const gateway = this.service('typertGateway')
     if (!record(gateway.wireStream) || typeof gateway.wireStream.open !== 'function') throw new Error('DSH event carrier unavailable')
-    const peerCarrier = ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3'].includes(this.runtimeDshVersion)
+    const peerCarrier = ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4'].includes(this.runtimeDshVersion)
     if (peerCarrier) {
       // The authenticated phone routes remain the admission boundary. This
       // dedicated in-process Peer belongs only to this bridge, never a browser
@@ -451,7 +451,8 @@ export class Dsh015Api {
           : { type: 'question/requested', sessionId: frame.agentId, questions: frame.request.questions }
         const envelope = { rpcId: frame.eventId, payload }
         const timeout = frame.request.timeout
-        const timeoutId = consent && this.runtimeDshVersion === '0.3.0-rc.3' && frame.request.wait === undefined
+        const timeoutId = consent && (this.runtimeDshVersion === '0.3.0-rc.3' || this.runtimeDshVersion === '0.3.0-rc.4')
+          && frame.request.wait === undefined
           && record(timeout) && Object.keys(timeout).length === 1 && typeof timeout.id === 'string'
           && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(timeout.id)
           ? timeout.id : undefined

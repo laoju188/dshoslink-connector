@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { HELPER_018_ARCHIVE, KNOWN_LEGACY_HELPERS } from '../src/connector-upgrade-legacy.ts';
+import { HELPER_018_ARCHIVE, HELPER_019_ARCHIVE, KNOWN_LEGACY_HELPERS } from '../src/connector-upgrade-legacy.ts';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -49,6 +49,7 @@ writeFileSync('dist/updater-payload.json',JSON.stringify({name:manifest.name,ver
       "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
       "THIRD_PARTY_NOTICES.md": "3db28f7f45305891e8d3ba51fe46b786e0f29ff4c76eb0d137edd071b4b84c6b"
     },
+    [HELPER_019_ARCHIVE]: KNOWN_LEGACY_HELPERS['0.1.9'][0],
     [HELPER_018_ARCHIVE]: KNOWN_LEGACY_HELPERS['0.1.8'][0],
     // Local rc.2 sync repair, before stale terminal status handling.
     '76e10b0f5b4504b3979d20ac35fde06c97c42b22dfbf16bb7d912df814cbb9c3': {

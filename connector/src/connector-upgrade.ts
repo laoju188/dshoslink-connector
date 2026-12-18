@@ -6,7 +6,7 @@ import type { ConnectorUpdateCheck } from './connector-update.js'
 import { readRuntimeDshVersion } from './runtime-version.js'
 import { assertUpgradePreflight, UpgradePreflightError } from './connector-upgrade-preflight.js'
 import { helperCanMigrate, inactiveHelperCanMigrate, isKnownLegacyHelper, withInactiveHelperLock, type HelperCoordinator } from './connector-upgrade-helper.js'
-import { HELPER_018_ARCHIVE } from './connector-upgrade-legacy.js'
+import { HELPER_018_ARCHIVE, HELPER_019_ARCHIVE } from './connector-upgrade-legacy.js'
 import { supportsInAppUpgrade, UPGRADE_HELPER_VERSION } from './connector-upgrade-policy.js'
 
 export type UpgradeStart = { started: boolean; reason: string }
@@ -18,9 +18,11 @@ const NAME='@dshos-link/connector-updater'
 // Match the registered helper archive as well as all installed files. A registry
 // connector also installs its independent helper from a local file spec.
 function canReplaceHelper(dir: string, bundle: Bundle): boolean {
-  if (bundle.version !== '0.1.8') return isKnownLegacyHelper(dir, bundle.version)
+  const expected = bundle.version === '0.1.9' ? HELPER_019_ARCHIVE
+    : bundle.version === '0.1.8' ? HELPER_018_ARCHIVE : undefined
+  if (!expected) return isKnownLegacyHelper(dir, bundle.version)
   try {
-    // RC3 reports the previous helper as installed but incompatible. Do not
+    // A newer host may report the previous helper as installed but incompatible. Do not
     // treat other manager errors or an unowned listing as a migration request.
     const error = typeof bundle.error === 'string' ? bundle.error : (bundle.error as {code?:string}|undefined)?.code
     if (bundle.error && error !== 'incompatible-version') return false
@@ -34,7 +36,7 @@ function canReplaceHelper(dir: string, bundle: Bundle): boolean {
     if (!bundle.source?.startsWith('file:') || resolve(dir, bundle.source.slice(5)) !== path) return false
     const stat = lstatSync(path)
     return stat.isFile() && !stat.isSymbolicLink() && stat.size <= 1024 * 1024
-      && createHash('sha256').update(readFileSync(path)).digest('hex') === HELPER_018_ARCHIVE
+      && createHash('sha256').update(readFileSync(path)).digest('hex') === expected
       && isKnownLegacyHelper(dir, bundle.version)
   } catch { return false }
 }

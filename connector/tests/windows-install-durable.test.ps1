@@ -106,6 +106,60 @@ function Case([string]$Name, [scriptblock]$Test, [string]$Prior='official') {
   $script:results += [pscustomobject]@{name=$Name;passed=$passed;error=$errorText;fixture=$caseRoot;process=(Read-Config)}
   if ($passed) { Write-Output ('PASS '+$Name) } else { Write-Output ('FAIL '+$Name+' : '+$errorText) }
 }
+function Expand-TestHelper([string]$Archive,[string]$Destination,[string]$Expected) {
+  Check ((Get-DshosFileSha256 $Archive) -ieq $Expected) 'Unexpected helper archive'
+  [void][IO.Directory]::CreateDirectory($Destination)
+  & tar.exe -xf $Archive --strip-components 1 -C $Destination
+  Check ($LASTEXITCODE -eq 0 -and @(Get-ChildItem -LiteralPath $Destination -Force).Count -eq 7) 'Unexpected helper contents'
+}
+foreach ($mode in 'ordinary','crash','legacy','absent','changed-archive') {
+  Case ('zero-exit dependency recovery must restore the exact helper: '+$mode) {
+    $updaterName='@dshos-link/connector-updater'
+    $directory=Join-Path $profileRoot ('node_modules/'+$updaterName)
+    $new=Join-Path $PSScriptRoot '..\dist\updater.tgz'
+    $payload=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\dist\updater-payload.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    Expand-TestHelper $new (Join-Path $profileRoot 'fixture-new') $payload.sha256
+    $old=Join-Path $profileRoot 'helper.tgz'
+    $priorHash='b7a75be0c338d93bb603eb4ef5433d6b89e7f44ca0530864829b54a46fc0652c'
+    if ($mode -ne 'absent') {
+      Copy-Item -LiteralPath $env:DSHOS_UPGRADE_HELPER_FROM_036 -Destination $old
+      Expand-TestHelper $old $directory $priorHash
+      $path=Join-Path $profileRoot 'package.json'
+      $manifest=Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+      $manifest.dependencies | Add-Member -NotePropertyName $updaterName -NotePropertyValue 'file:helper.tgz'
+      $manifest.dsh.profile.bundles += $updaterName
+      Put $path $manifest
+    }
+    if ($mode -eq 'ordinary') { Change-Config 'firstExit' 1 }
+    Change-Config 'recovery' 'stale-helper'
+    $replacement=Get-DshosUpdaterReplacement $profileRoot (Join-Path $profileRoot '.dshos-link\plugin-updater-v1')
+    $err=Error-Of { Install-DshosDesktopPackages $commandPath 'synthetic-desktop.exe' 'connector.tgz' 'provider.tgz' $replacement }
+    Check ($err.Data['DshosRollbackFailed'] -eq $true -and !$err.Data['DshosInstallRollbackComplete']) 'Helper mismatch reported as restored'
+    Check ((Read-Config).adds -eq 1 -and (Read-Config).restores -eq 1) 'Unexpected package retry or missing restore'
+    $record=Get-Content -LiteralPath $guard -Raw -Encoding UTF8 | ConvertFrom-Json
+    Check ($record.schemaVersion -eq 4) 'Missing new recovery schema'
+    if ($mode -eq 'legacy') {
+      $record.schemaVersion=3
+      $record.transaction.originalProfile.PSObject.Properties.Remove('updater')
+      Put $guard $record
+    }
+    if ($mode -eq 'changed-archive') { Copy-Item -LiteralPath $new -Destination $old -Force }
+    $saved=[IO.File]::ReadAllText($guard)
+    $child=Child 'upgrade'
+    Check ($child.failed -and $child.guard -and !$child.claimedRestored -and $child.opened -eq 0 -and $child.process.adds -eq 1) 'Fresh process accepted mismatched helper'
+    Check ([IO.File]::ReadAllText($guard) -ceq $saved) 'Original recovery guard changed'
+    if ($mode -eq 'absent') {
+      Check ((Split-Path -Parent $directory) -eq (Join-Path $profileRoot 'node_modules\@dshos-link')) 'Invalid fixture path'
+      foreach ($item in Get-ChildItem -LiteralPath $directory -File -Force) { Remove-Item -LiteralPath $item.FullName -Force }
+      [IO.Directory]::Delete($directory)
+    } else {
+      Copy-Item -LiteralPath $env:DSHOS_UPGRADE_HELPER_FROM_036 -Destination $old -Force
+      Expand-TestHelper $old $directory $priorHash
+    }
+    $child=Child 'resume'
+    Check (!$child.failed -and !$child.guard -and $child.opened -eq 1 -and $child.process.adds -eq 1) 'Matching original helper did not permit recovery'
+  }
+}
 foreach ($wrong in @('wrong-connector','wrong-provider','wrong-auth')) {
   Case ('fresh process refuses zero-exit '+$wrong+' recovery') {
     Change-Config 'recovery' $wrong

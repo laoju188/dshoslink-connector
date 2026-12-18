@@ -126,7 +126,7 @@ function setup(t, options = {}) {
   } }
 }
 
-for (const version of ['0.3.0-rc.2', '0.3.0-rc.3']) test(version + ' refresh recovers the official identity for desktop and phone together', async t => {
+for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']) test(version + ' refresh recovers the official identity for desktop and phone together', async t => {
   const f = setup(t, { version, onProfile(n, set) { set('current'); return { status: 'ready' } } })
   f.view(); f.view('b'); await tick()
   assert.equal(f.calls.length, 0)

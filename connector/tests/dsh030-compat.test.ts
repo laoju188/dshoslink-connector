@@ -6,7 +6,7 @@ import { projectCatalog } from '../src/session-model.js'
 import { normalizeRuntimeDshVersion } from '../src/runtime-version.js'
 import { supportsInAppUpgrade } from '../src/connector-upgrade-policy.js'
 
-const modernHosts = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3']
+const modernHosts = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']
 const original = '0.2.2-rc.5'
 
 test('desktop runtime and in-app upgrade admit the exact builds, not neighbouring versions', () => {
@@ -14,7 +14,7 @@ test('desktop runtime and in-app upgrade admit the exact builds, not neighbourin
     assert.equal(normalizeRuntimeDshVersion(version), version)
     assert.equal(supportsInAppUpgrade(version), true)
   }
-  for (const version of ['0.3.0-rc.4', '0.3.0-rc.3-extra', '0.3.0', '0.3.0-rc.1-extra', '0.3.0-rc.2-extra']) {
+  for (const version of ['0.3.0-rc.5', '0.3.0-rc.4-extra', '0.3.0-rc.40', '0.3.0-rc.3-extra', '0.3.0', '0.3.0-rc.1-extra', '0.3.0-rc.2-extra']) {
     assert.notEqual(normalizeRuntimeDshVersion(version), version)
     assert.equal(supportsInAppUpgrade(version), false)
   }

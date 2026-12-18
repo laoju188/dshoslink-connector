@@ -61,6 +61,62 @@ function Assert-DshosUpdaterFiles {
   }
 }
 
+# The backup manifest belongs to the original profile. Resolve relative file:
+# references against that profile even when the live manifest is incomplete.
+function Get-DshosUpdaterIdentity {
+  param([string]$Root, [string]$ManifestPath, [switch]$CheckInstalled)
+  $name = '@dshos-link/connector-updater'
+  $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $entry = $manifest.dependencies.PSObject.Properties[$name]
+  $bundles = $manifest.dsh.profile.bundles
+  if ($bundles -isnot [array]) { throw '升级助手登记无法核实。' }
+  if (!$entry) {
+    if ($bundles -ccontains $name) { throw '升级助手安装记录不一致。' }
+    if ($CheckInstalled) {
+      $directory = Join-Path $Root 'node_modules\@dshos-link\connector-updater'
+      try {
+        [void][IO.File]::GetAttributes($directory)
+        throw '升级助手安装目录仍然存在。'
+      } catch [IO.FileNotFoundException] {} catch [IO.DirectoryNotFoundException] {}
+    }
+    return [pscustomobject]@{ spec=''; hash='' }
+  }
+  $spec = $entry.Value
+  if ($bundles -cnotcontains $name -or $spec -isnot [string] -or !$spec.StartsWith('file:')) {
+    throw '无法核实旧升级助手来源。'
+  }
+  $file = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $spec.Substring(5)))
+  if ([IO.Path]::GetExtension($file) -ine '.tgz' -or !(Test-Path -LiteralPath $file -PathType Leaf) -or
+      ((Get-Item -LiteralPath $file -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw '请先找回旧升级助手原包。'
+  }
+  $hash = Get-DshosFileSha256 $file
+  if ([IO.Path]::GetFileName($file) -match '^updater-([0-9a-f]{64})\.tgz$' -and $Matches[1] -ine $hash) {
+    throw '升级助手缓存与原包摘要不一致。'
+  }
+  $meta = Get-DshosUpdaterPayload
+  if ($hash -ieq $meta.sha256) { $files = $meta.installedFiles }
+  else {
+    $known = $meta.previousArchives.PSObject.Properties[$hash]
+    if (!$known) { throw '无法核实旧升级助手，已保留原安装。' }
+    $files = $known.Value
+  }
+  if ($CheckInstalled) { Assert-DshosUpdaterFiles $Root $files $hash }
+  return [pscustomobject]@{ spec=$spec; hash=$hash }
+}
+
+function Get-DshosUpdaterPayload {
+  $base = $BalanceHelperDirectory
+  if (!(Test-Path -LiteralPath (Join-Path $base 'updater-payload.json'))) { $base = Join-Path $base '..\..\dist' }
+  $meta = Get-Content -LiteralPath (Join-Path $base 'updater-payload.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $source = Join-Path $base 'updater.tgz'
+  if ($meta.name -cne '@dshos-link/connector-updater' -or $meta.version -cne '0.1.10' -or
+      $meta.sha256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-DshosFileSha256 $source) -ine $meta.sha256) {
+    throw '内置升级助手校验失败。'
+  }
+  return [pscustomobject]@{ source=$source; sha256=$meta.sha256; installedFiles=$meta.installedFiles; previousArchives=$meta.previousArchives }
+}
+
 function Get-DshosUpdaterReplacement {
   param([string]$Root, [string]$State)
   $journal = Join-Path $State 'operation.json'
@@ -75,31 +131,11 @@ function Get-DshosUpdaterReplacement {
       if ($prop -and ($prop.Value -isnot [string] -or $prop.Value -notmatch '^(\d+\.\d+\.\d+)?$')) { throw '升级记录异常。' }
     }
   }
-  $manifest = Get-Content -LiteralPath (Join-Path $Root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-  if (!$manifest.dependencies.PSObject.Properties['@dshos-link/connector-updater']) {
-    if ($manifest.dsh.profile.bundles -ccontains '@dshos-link/connector-updater' -or
-        (Test-Path -LiteralPath (Join-Path $Root 'node_modules\@dshos-link\connector-updater'))) {
-      throw '升级助手安装记录不一致。'
-    }
-    return
-  }
-  $base = $BalanceHelperDirectory
-  if (!(Test-Path -LiteralPath (Join-Path $base 'updater-payload.json'))) { $base = Join-Path $base '..\..\dist' }
-  $meta = Get-Content -LiteralPath (Join-Path $base 'updater-payload.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-  $source = Join-Path $base 'updater.tgz'
-  if ($meta.name -cne '@dshos-link/connector-updater' -or $meta.version -cne '0.1.9' -or
-      $meta.sha256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-DshosFileSha256 $source) -ine $meta.sha256) {
-    throw '内置升级助手校验失败。'
-  }
-  $spec = [string]$manifest.dependencies.'@dshos-link/connector-updater'
-  if (!$spec.StartsWith('file:')) { throw '无法核实旧升级助手来源。' }
-  $file = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $spec.Substring(5)))
-  if ([IO.Path]::GetExtension($file) -ine '.tgz' -or !(Test-Path -LiteralPath $file -PathType Leaf)) { throw '请先找回旧升级助手原包。' }
-  $old = Get-DshosFileSha256 $file
-  if ($old -ieq $meta.sha256) { Assert-DshosUpdaterFiles $Root $meta.installedFiles $old; return }
-  $known = $meta.previousArchives.PSObject.Properties[$old]
-  if (!$known) { throw '无法核实旧升级助手，已保留原安装。' }
-  Assert-DshosUpdaterFiles $Root $known.Value $old
+  $old = Get-DshosUpdaterIdentity $Root (Join-Path $Root 'package.json') -CheckInstalled
+  if (!$old.hash) { return }
+  $meta = Get-DshosUpdaterPayload
+  if ($old.hash -ieq $meta.sha256) { return }
+  $source = $meta.source
   $cache = Join-Path $State 'bootstrap'
   [void][IO.Directory]::CreateDirectory($cache)
   if ((Get-Item -LiteralPath $cache -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '升级助手缓存目录异常。' }
@@ -144,7 +180,7 @@ function Install-DshosDesktopConnector {
   $lock = $null
   $updater = $null
   try {
-    if ($OfficialBalancePackageVersion -cin @('0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3')) {
+    if ($OfficialBalancePackageVersion -cin @('0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4')) {
       Assert-DshosDesktopStopped $Application
       $manifest = Get-DshosProfileManifestPath 'desktop'
       $root = Split-Path -Parent $manifest
