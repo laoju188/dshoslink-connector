@@ -1,4 +1,5 @@
 """Handle one reviewed Windows connector archive. Never rebuild it in CI."""
+import base64
 import concurrent.futures
 import functools
 import json
@@ -106,11 +107,23 @@ def public_archive(revision, v, sha):
     require(re.fullmatch("[a-f0-9]{40}", revision), "handoff commit required")
     version(v)
     name = f"dshos-link-connector-{v}.tgz"
-    endpoint = f"repos/{REPO}/contents/{name}?ref={revision}"
-    p = subprocess.run(["gh", "api", endpoint, "-H", "Accept: application/vnd.github.raw+json"],
-                       capture_output=True, timeout=120)
-    require(p.returncode == 0 and digest(p.stdout) == sha, "cannot verify public archive")
-    return p.stdout
+    def read(path):
+        p = subprocess.run(["gh", "api", f"repos/{REPO}/git/{path}"],
+                           capture_output=True, timeout=120)
+        require(p.returncode == 0, "cannot read handoff " + path.split("/")[0])
+        return json.loads(p.stdout)
+
+    tree = read("trees/" + revision)
+    require(tree["truncated"] is False and len(tree["tree"]) == 1, "unexpected archive tree")
+    entry = tree["tree"][0]
+    require(entry["path"] == name and entry["mode"] == "100644" and entry["type"] == "blob"
+            and 0 < entry["size"] <= MAX_ARCHIVE and re.fullmatch("[a-f0-9]{40}", entry["sha"]),
+            "unexpected archive entry")
+    blob = read("blobs/" + entry["sha"])
+    require(blob["sha"] == entry["sha"] and blob["encoding"] == "base64", "unexpected archive blob")
+    data = base64.b64decode("".join(blob["content"].split()), validate=True)
+    require(len(data) == blob["size"] == entry["size"] and digest(data) == sha, "archive mismatch")
+    return data
 
 
 def read_phase(target, base, sha, prior, phase, wait=False):
