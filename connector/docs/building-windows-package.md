@@ -1,6 +1,6 @@
 # 构建 Windows 连接器
 
-本页说明如何构建 0.3.7 源码。公开仓库保留 MIT 源码许可，package.json 标记为 private。正式 npm 包另含配套组件和对应使用许可。实际发行情况请核对 [npm](https://www.npmjs.com/package/@dshos-link/connector)。[Windows 安装说明](windows-installation.md)
+本页说明如何构建 0.3.7 源码。当前分支的自有源码采用 [MIT + NO CLAUDE（MITNC-1.0）](../LICENSE)，`package.json` 标记为 `private`。[历史版本与第三方许可](../../README.md#源码许可与贡献)另有说明。正式 npm 包另含配套组件和对应使用许可。实际发行情况请核对 [npm](https://www.npmjs.com/package/@dshos-link/connector)。[Windows 安装说明](windows-installation.md)
 
 在 `connector` 目录使用 Node.js 24 与 pnpm 11.7.0。
 

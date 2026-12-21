@@ -6,6 +6,8 @@
 
 [查看 npm 上的 Windows 插件](https://www.npmjs.com/package/@dshos-link/connector) · [从源码构建](docs/building-windows-package.md) · [为什么 Link 单独适配了自动审查](#为什么-link-单独适配了自动审查)
 
+本目录的自有源码采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。历史版本、第三方组件和 npm 安装包的许可见[项目说明](../README.md#源码许可与贡献)。
+
 ## 最近更新
 
 **Windows 插件 0.3.7** 适配 DSH 0.3.0-rc.4、0.3.0-rc.3、0.3.0-rc.2、0.3.0-rc.1 和 0.2.2-rc.5。已配对的手机可继续使用原会话。[npm 正式渠道](https://www.npmjs.com/package/@dshos-link/connector) · [华为应用市场](https://dshoslink.cn/open)

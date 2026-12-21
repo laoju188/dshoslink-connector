@@ -4,7 +4,7 @@
 
 [下载鸿蒙 App](https://dshoslink.cn/open) · [首次安装与配对](#快速开始) · [升级已有插件](#升级已有安装) · [最近更新](#最近更新) · [操作图解](#操作图解) · [版本与兼容性](#版本与兼容性) · [常见问题](#常见问题)
 
-DSHOS Link 是第三方项目。这里开源的是 [Windows 插件](https://www.npmjs.com/package/@dshos-link/connector)，搭配原生鸿蒙 App 使用。[从源码构建](connector/docs/building-windows-package.md) · [为什么 Link 单独适配了自动审查](#为什么-link-单独适配了自动审查)
+DSHOS Link 是第三方项目。本仓库提供 [Windows 插件](https://www.npmjs.com/package/@dshos-link/connector) 的源码，插件搭配原生鸿蒙 App 使用。[源码许可 MITNC-1.0](#源码许可与贡献) · [从源码构建](connector/docs/building-windows-package.md) · [为什么 Link 单独适配了自动审查](#为什么-link-单独适配了自动审查)
 
 ## 最近更新
 
@@ -436,10 +436,16 @@ npx --yes @dshos-link/connector@latest install
 
 配对使用长期电脑身份与手机系统安全存储；局域网直连使用配对身份的加密连接，Pro 中继使用端到端加密。插件提供默认开启、可随时关闭的配对诊断，只上传有限的配对阶段、固定错误类别和耗时，不上传聊天内容、文件、配对码或密钥。反馈时请隐去配对码、账号信息和聊天内容。[配对诊断说明](connector/docs/pairing-diagnostics.md)
 
-## 开源与贡献
+## 源码许可与贡献
 
-本仓库提供 **Windows 连接器 0.3.7** 的源码、构建脚本和测试。连接器自有源码采用 MIT 许可，第三方组件沿用各自许可。npm 安装包附有对应版本的《DSHOS Link Connector Use License》。如需安装公开版，请使用 npm 的 [Windows 安装步骤](connector/docs/windows-installation.md)。
+本仓库中的自有源码、构建脚本和测试采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。源码公开可查。由于第 2 条明确排除 Anthropic, PBC 及该条定义的其他主体，这份许可不符合 [OSI 开源定义第 5 条](https://opensource.org/osd)。
+
+符合条件的用户可按许可使用、修改和商用。再分发时须保留版权和许可声明，并让第 2 条继续适用于再分发和衍生作品。独立用户为自身目的选择工具或服务的条件见第 2(c) 条。
+
+- **历史版本**　此前按 MIT 授予的权利保持不变，可查阅 [v0.3.7 的 MIT 许可](https://github.com/laoju188/dshoslink-connector/blob/v0.3.7/LICENSE)。
+- **第三方代码**　[DeepSeek Auto](connector/vendor/guarded-auto/LICENSE)、[余额组件](patches/dsh-deepseek-balance/LICENSE)和[其他依赖](connector/THIRD_PARTY_NOTICES.md)沿用各自许可。
+- **npm 安装包**　请参阅对应版本随附的《DSHOS Link Connector Use License》和 [Windows 安装步骤](connector/docs/windows-installation.md)。
 
 欢迎在 Issues 分享实际遇到的配对、升级和会话使用问题，也欢迎提交 PR。
 
-[提交问题或建议](https://github.com/laoju188/dshoslink-connector/issues) · [从源码构建](connector/docs/building-windows-package.md) · [MIT 许可](LICENSE) · [第三方许可](connector/THIRD_PARTY_NOTICES.md)
+[提交问题或建议](https://github.com/laoju188/dshoslink-connector/issues) · [从源码构建](connector/docs/building-windows-package.md) · [MITNC-1.0 全文](LICENSE) · [第三方许可](connector/THIRD_PARTY_NOTICES.md)

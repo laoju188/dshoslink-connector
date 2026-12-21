@@ -107,7 +107,7 @@
   "dshosBundledLibraries": [
     "@deepseek-ai/dsh-attachment-local"
   ],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "dshosUpgrade": {
     "protocol": 1,
     "hosts": [
