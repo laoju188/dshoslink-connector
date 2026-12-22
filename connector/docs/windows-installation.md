@@ -10,7 +10,7 @@
 
 ## 首次安装
 
-手机端请在华为应用市场安装或更新 [DSHOS Link](https://dshoslink.cn/open)。鸿蒙版 1.2.3（build 226）已获审，实际可下载版本以华为应用市场为准。配合插件 0.3.7，鸿蒙 1.2.1 可阅读长建议，1.2.2 增加[自动审查入口](../../README.md#如何在手机上使用)。[查看用法](experts-and-next-reply.md)
+手机端请在华为应用市场安装或更新 [DSHOS Link](https://dshoslink.cn/open)。鸿蒙版 1.2.4（build 228）已上架，实际可下载版本以华为应用市场为准。配合插件 0.3.7，鸿蒙 1.2.1 可阅读长建议，1.2.2 增加[自动审查入口](../../README.md#如何在手机上使用)。[查看用法](experts-and-next-reply.md)
 
 完全退出 DSH 后，在 PowerShell 运行以下命令，再用原桌面入口打开 DSH。
 
