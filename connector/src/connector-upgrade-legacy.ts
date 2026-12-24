@@ -1,3 +1,5 @@
+// Published with connector 0.3.7.
+export const HELPER_0110_ARCHIVE = '715fb5cd3af52764111bd1b981b7aff5d208da52bc139e971b407ffc88e01c63'
 // Published with connector 0.3.6.
 export const HELPER_019_ARCHIVE = 'b7a75be0c338d93bb603eb4ef5433d6b89e7f44ca0530864829b54a46fc0652c'
 // The same 0.1.8 archive was shipped by connectors 0.3.3, 0.3.4 and 0.3.5.
@@ -58,6 +60,15 @@ export const KNOWN_LEGACY_HELPERS: Readonly<Record<string, readonly Readonly<Rec
     "client.js": "7133e5556a9f396eb0b0df91300ad4847e94d94c2810350be4bb7144166dafe1",
     "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
     "THIRD_PARTY_NOTICES.md": "d7d260e63f348bfd637c0fad62973db89bacde25864772a7b951ace1a1178e05"
+  }],
+  "0.1.10": [{
+    "package.json": "e9aba383f4ea1f70c9f21f34b56639706cf239dd873d6878254de4d00dbc0679",
+    "cordis.patch.yml": "651e8bebac518a651547a025f3da5739c5ac641ebb64e5887aa8af1064648c7d",
+    "index.js": "32da869d2989ff9cbdd4cbd43638bad3cc5e3be10b013384ca3bd1994f6972e5",
+    "typert.js": "4daffc87b22087a2deb01811a93958963b9f6efdd8368f759231c7a45b2afca5",
+    "client.js": "aec43e570b58ea35dc17a05ee59afc5ee7ee00485bb89cf4e14ad1839036f5db",
+    "LICENSE": "fac3a4ef4aad6c839fc10a87af87b9e5ae2cac0a6b969f83dbb7203abc4788e4",
+    "THIRD_PARTY_NOTICES.md": "a4481488e3982bc450a66587fe849a842ab78217e1c84d08c9842f1268ac659b"
   }],
   "0.1.9": [{
     "package.json": "10b6380bf3a12b2f229a04674802b93401c4a1f5cc75c4e51b25c8803ae4e390",

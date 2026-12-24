@@ -10,10 +10,10 @@ import { buildProvider } from './build.mjs'
 assert.ok(process.env.DSH_BALANCE_TEST_PACKAGE, 'Set DSH_BALANCE_TEST_PACKAGE to the exact provider directory')
 const official = resolve(process.env.DSH_BALANCE_TEST_PACKAGE)
 const version = JSON.parse(await readFile(join(official, 'package.json'), 'utf8')).version
-assert.ok(['0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4'].includes(version))
+assert.ok(['0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4','0.3.0-rc.5'].includes(version))
 const upstreamRequire = createRequire(join(official, 'package.json'))
 const { Context } = await import(pathToFileURL(upstreamRequire.resolve('@deepseek-ai/cordis')).href)
-const Auth = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4'].includes(version)
+const Auth = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4','0.3.0-rc.5'].includes(version)
   ? (await import(pathToFileURL(upstreamRequire.resolve('@deepseek-ai/dsh-deepseek-auth')).href)).DeepSeekAuth
   : undefined
 const validationRoot = resolve(process.env.DSH_BALANCE_TEST_OUTPUT ?? tmpdir())

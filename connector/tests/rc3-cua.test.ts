@@ -92,7 +92,7 @@ async function carrier(version = '0.3.0-rc.3', watch: 'normal' | 'held' | 'lost'
     } }
 }
 
-for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']) test(version + ' uses one answering peer for ordinary, plan and tool decisions', async () => {
+for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']) test(version + ' uses one answering peer for ordinary, plan and tool decisions', async () => {
   const h = await carrier(version)
   try {
     h.ask('ordinary', { id: 'cua-first-use', question: 'New feature: computer use', options: [{ label: 'Got it' }] })
@@ -109,7 +109,7 @@ for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']) test(version +
   } finally { await h.close() }
 })
 
-for (const version of ['0.3.0-rc.3', '0.3.0-rc.4']) {
+for (const version of ['0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']) {
 test(version + ' consent timeout indication follows the host, survives replay and never changes a decision ID on hold', async () => {
   const h = await carrier(version)
   try {

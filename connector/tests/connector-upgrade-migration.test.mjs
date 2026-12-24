@@ -40,7 +40,7 @@ function setup(t, active, oldVersion = '0.1.3', hostVersion = '0.2.2-rc.2', arch
   const journal = join(profile, '.dshos-link/plugin-updater-v1/operation.json');
   const bundle = { name: '@dshos-link/connector-updater', version: oldVersion, enabled: true };
   const connector = { name: '@dshos-link/connector', source: origin, enabled: true };
-  if (oldVersion === '0.1.8' || oldVersion === '0.1.9') {
+  if (oldVersion === '0.1.8' || oldVersion === '0.1.9' || oldVersion === '0.1.10') {
     bundle.source = 'file:previous.tgz';
     writeFileSync(join(profile, 'previous.tgz'), archive);
     writeFileSync(join(profile, 'package.json'), JSON.stringify({
@@ -175,6 +175,27 @@ for (const origin of ['file:connector.tgz', '@dshos-link/connector@0.3.6']) {
       assert.equal(createHash('sha256').update(archive).digest('hex'),
         'b7a75be0c338d93bb603eb4ef5433d6b89e7f44ca0530864829b54a46fc0652c');
       const f = setup(t, false, '0.1.9', '0.3.0-rc.4', archive, origin);
+      if (origin.startsWith('file:')) {
+        assert.equal((await f.upgrade.start()).started, true);
+        assert.deepEqual(f.counts(), { installs: 1, starts: 1 });
+      } else {
+        for (let click = 0; click < 2; click++) {
+          assert.deepEqual(await f.upgrade.start(), { started: false, reason: 'registry-upgrade-required' });
+        }
+        assert.deepEqual(f.counts(), { installs: 1, starts: 0 });
+      }
+      assert.equal(existsSync(f.journal + '.lock'), false);
+    });
+}
+
+const fixture37Path = process.env.DSHOS_UPGRADE_HELPER_FROM_037;
+for (const origin of ['file:connector.tgz', '@dshos-link/connector@0.3.7']) {
+  test('0.3.0-rc.5 migrates the published helper without changing the connector route ' + origin,
+    { skip: !fixture37Path }, async t => {
+      const archive = readFileSync(fixture37Path);
+      assert.equal(createHash('sha256').update(archive).digest('hex'),
+        '715fb5cd3af52764111bd1b981b7aff5d208da52bc139e971b407ffc88e01c63');
+      const f = setup(t, false, '0.1.10', '0.3.0-rc.5', archive, origin);
       if (origin.startsWith('file:')) {
         assert.equal((await f.upgrade.start()).started, true);
         assert.deepEqual(f.counts(), { installs: 1, starts: 1 });

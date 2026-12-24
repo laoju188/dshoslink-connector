@@ -110,7 +110,7 @@ function Get-DshosUpdaterPayload {
   if (!(Test-Path -LiteralPath (Join-Path $base 'updater-payload.json'))) { $base = Join-Path $base '..\..\dist' }
   $meta = Get-Content -LiteralPath (Join-Path $base 'updater-payload.json') -Raw -Encoding UTF8 | ConvertFrom-Json
   $source = Join-Path $base 'updater.tgz'
-  if ($meta.name -cne '@dshos-link/connector-updater' -or $meta.version -cne '0.1.10' -or
+  if ($meta.name -cne '@dshos-link/connector-updater' -or $meta.version -cne '0.1.11' -or
       $meta.sha256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-DshosFileSha256 $source) -ine $meta.sha256) {
     throw '内置升级助手校验失败。'
   }
@@ -180,7 +180,7 @@ function Install-DshosDesktopConnector {
   $lock = $null
   $updater = $null
   try {
-    if ($OfficialBalancePackageVersion -cin @('0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4')) {
+    if ($OfficialBalancePackageVersion -cin @('0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5')) {
       Assert-DshosDesktopStopped $Application
       $manifest = Get-DshosProfileManifestPath 'desktop'
       $root = Split-Path -Parent $manifest
